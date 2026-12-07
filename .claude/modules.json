@@ -1,0 +1,153 @@
+{
+  "$comment": "Module map for Claude Code sessions. Start a module session with MCPTASKS_MODULE=<id>. Read by .claude/hooks/scope.mjs. Paths are repo-relative globs (** any depth, * one segment). Paths owned by no module are repo-level: edit them in an unscoped session.",
+  "envVar": "MCPTASKS_MODULE",
+  "overrideValue": "*",
+  "shared": [
+    "docs/change-requests/**",
+    "docs/contracts.md"
+  ],
+  "blackBox": {
+    "$comment": "Applies to modules with kind 'test': hidden paths cannot be read, except the visible ones and the module's own paths.",
+    "hidden": [
+      "src/**",
+      "samples/**"
+    ],
+    "visible": [
+      "src/**/Contracts/**",
+      "src/**/PublicAPI.*.txt",
+      "src/**/*.csproj",
+      "src/**/CLAUDE.md",
+      "samples/**/README.md",
+      "samples/**/*.csproj"
+    ]
+  },
+  "modules": {
+    "hosting": {
+      "kind": "implementation",
+      "summary": "Public API, options, DI registration, startup guardrails, health checks, extension points.",
+      "start": "src/McpTasks.Durable/Hosting/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable/Hosting/**",
+        "src/McpTasks.Durable/PublicAPI.*.txt",
+        "docs/specs/hosting.md"
+      ]
+    },
+    "protocol": {
+      "kind": "implementation",
+      "summary": "MCP handlers: tools/call filter, admission, tasks/get|update|cancel, pollInterval, rate limit, shedding.",
+      "start": "src/McpTasks.Durable/Protocol/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable/Protocol/**",
+        "docs/specs/protocol.md"
+      ]
+    },
+    "storage": {
+      "kind": "implementation",
+      "summary": "Data model, provider + dialect contract, the move, read path, finished-task cache.",
+      "start": "src/McpTasks.Durable/Storage/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable/Storage/**",
+        "docs/specs/storage.md"
+      ]
+    },
+    "execution": {
+      "kind": "implementation",
+      "summary": "Executor, cancellation registry, slots, held waits and answer delivery, status coalescing, final-move retry.",
+      "start": "src/McpTasks.Durable/Execution/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable/Execution/**",
+        "docs/specs/execution.md"
+      ]
+    },
+    "control-plane": {
+      "kind": "implementation",
+      "summary": "Heartbeat + self-fence watchdog, instance loop (poll, reconcile, claim, stats), leader reaper + cleaner, drain.",
+      "start": "src/McpTasks.Durable/ControlPlane/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable/ControlPlane/**",
+        "docs/specs/control-plane.md"
+      ]
+    },
+    "telemetry": {
+      "kind": "implementation",
+      "summary": "Metric and trace names, recording helpers.",
+      "start": "src/McpTasks.Durable/Telemetry/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable/Telemetry/**",
+        "docs/specs/telemetry.md"
+      ]
+    },
+    "postgresql": {
+      "kind": "implementation",
+      "summary": "PostgreSQL provider: dialect, schema scripts, table tuning, guardrails.",
+      "start": "src/McpTasks.Durable.PostgreSql/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable.PostgreSql/**",
+        "docs/specs/postgresql.md"
+      ]
+    },
+    "sqlserver": {
+      "kind": "implementation",
+      "summary": "SQL Server provider: dialect, schema scripts, table tuning, guardrails.",
+      "start": "src/McpTasks.Durable.SqlServer/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable.SqlServer/**",
+        "docs/specs/sqlserver.md"
+      ]
+    },
+    "reference": {
+      "kind": "implementation",
+      "summary": "dotnet new template, sample server, Docker Compose, user guides.",
+      "start": "src/McpTasks.Templates/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Templates/**",
+        "samples/**",
+        "deploy/README.md",
+        "deploy/compose/**",
+        "docs/guides/**",
+        "docs/specs/reference.md"
+      ]
+    },
+    "cloud": {
+      "kind": "implementation",
+      "summary": "Azure infrastructure as code (Bicep), GitHub Actions workflows (tests in Azure, NuGet release), cloud and release scripts, cost guard, setup instructions.",
+      "start": "deploy/azure/CLAUDE.md",
+      "owns": [
+        "deploy/azure/**",
+        ".github/**",
+        "eng/azure/**",
+        "eng/release/**",
+        "eng/test-azure-fast.ps1",
+        "docs/specs/cloud.md"
+      ]
+    },
+    "conformance": {
+      "kind": "test",
+      "summary": "Shipped xUnit conformance suite for any IMcpTaskStore (black-box).",
+      "start": "src/McpTasks.Conformance/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Conformance/**",
+        "docs/specs/conformance.md"
+      ]
+    },
+    "tests": {
+      "kind": "test",
+      "summary": "Unit tests of the core modules and provider tests (black-box, from specs and contracts).",
+      "start": "tests/CLAUDE.md",
+      "owns": [
+        "tests/McpTasks.Durable.Tests/**",
+        "tests/McpTasks.Durable.PostgreSql.Tests/**",
+        "tests/McpTasks.Durable.SqlServer.Tests/**"
+      ]
+    },
+    "system-tests": {
+      "kind": "test",
+      "summary": "Chaos matrix CH-01..16 and load tests LT-L1..L8 against the running sample server.",
+      "start": "tests/McpTasks.SystemTests/CLAUDE.md",
+      "owns": [
+        "tests/McpTasks.SystemTests/**",
+        "tests/McpTasks.AuthenticatedSample.Tests/**"
+      ]
+    }
+  }
+}

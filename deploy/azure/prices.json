@@ -1,0 +1,22 @@
+{
+  "currency": "USD",
+  "region": "US East",
+  "source": "Azure Retail Prices API list prices for region. Re-read them for the region you use.",
+  "sqlDtuPerDay": { "S0": 0.4839, "S1": 0.9677, "S2": 2.42, "S3": 4.8387 },
+  "containerApps": {
+    "vcpuPerSecond": 0.000024,
+    "memoryGiBPerSecond": 0.000003,
+    "environmentPerHour": 0.10
+  },
+  "keyVault": {
+    "operationsPer10000": 0.03,
+    "monthlyPerSoftwareKey": 0,
+    "note": "Key Vault Standard, software-protected RSA keys: 0.03 USD per 10 000 operations, no monthly fee per key (list price). The vault is billed only while it exists; a soft-deleted vault is not billed. A run does a few dozen operations (wrap, unwrap, get key); the estimate counts a generous 10 000."
+  },
+  "containerRegistry": {
+    "basicPerDay": 0.167,
+    "note": "Azure Container Registry Basic, list price 0.167 USD per day (about 5 USD a month), billed per day while the registry exists; the included storage (10 GiB) covers one image and an `az acr build` is billed per second of build time (list price about 0.0001 USD per second, verify; a 5 minute build is about 0.03 USD, not counted in the estimate). Only the developer environments create one (CLD-056); the estimate counts every started day."
+  },
+  "runnerPerMinute": 0.008,
+  "runnerNote": "GitHub Actions standard Linux runner list price (verify). Reported separately; free for public repositories and within the free minutes of a private one."
+}

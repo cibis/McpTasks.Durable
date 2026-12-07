@@ -1,0 +1,85 @@
+# Cloud module (`cloud`)
+
+Azure and CI as code: Bicep templates, GitHub Actions workflows, the scripts they call, the cost guard,
+and the Azure guide for developers (`SETUP.md`). Nothing here is run against a real account by agents;
+it is validated locally.
+
+## Read for a task
+- The requirement IDs `CLD-*` in `docs/specs/cloud.md`: they are what gets implemented and verified.
+- Local fast and full test logic to mirror: `eng/test-fast.ps1`, `CLAUDE.md` (Build and test).
+- Compose topology and sample server settings the Azure deployment must match: `deploy/compose/README.md`,
+  `samples/McpTasks.Sample.Server/README.md` (configuration surface, including
+  `Sample__DataProtection__KeyVaultKeyId` and `Sample__DataProtection__ManagedIdentityClientId`).
+- Probes, drain window, scale-in rule: `docs/architecture/11-packaging-and-deployment.md`.
+
+## Contracts
+- **Owns:** the environment variables the cloud test scripts pass to the test projects (listed in
+  `docs/specs/cloud.md`), the tag names, the resource naming, and the workflow names.
+- **Uses:** the external-database contract of the SQL Server tests (`MCPTASKS_SQLSERVER_*`, owned by `tests` and
+  `conformance`), the sample server's configuration (owned by `reference`).
+
+## Must never break
+- Every resource is created by code, carries the tags `purpose`, `run-id`, `expires`, `owner`, and lives in the
+  run's resource group so that deleting the group removes everything.
+- No secret in a file. Federated credentials (OIDC) only; database passwords generated per run.
+- **The key ring is always protected by Key Vault in Azure runs** (CLD-040 to CLD-044): the hosting deployment
+  creates the per-run vault, key and managed identity, the app and the `migrate` job always get the two
+  `Sample__DataProtection__*` settings, and `Test-KeyRingProtected.ps1` verifies it after migrate and after the
+  app is up. Purge protection is off on the CI vault on purpose (teardown purges it; `Invoke-AzureDown.ps1`,
+  `Test-AzureClean.ps1` and the sweeper treat a soft-deleted vault as not clean). The CI identity may write role
+  assignments only with the ABAC condition of `Initialize-AzureCi.ps1` (one built-in role, service principals
+  only); never Owner, User Access Administrator or a broader grant.
+- **On-demand developer environment** (`Start-AzureEnv.ps1`, `Stop-AzureEnv.ps1`, `Show-AzureEnv.ps1`, CLD-045 to CLD-052): run with
+  the developer's own `az login`, tagged `purpose=mcptasks-dev`, built by calling the CI scripts (never a copy of their
+  logic). `Stop` deletes only a group with the dev tag, its `env-name` and the signed-in owner; never a CI group. The
+  password lives only in the gitignored `.secrets/azure-env-<name>.json` and never reaches the console. The sweeper
+  deletes expired dev groups only after a 12 h grace period and only in its own subscription.
+- **Runtime board** (`Start-AzureEnv.ps1 -WithBoard`, `Show-AzureBoard.ps1`, CLD-060 to CLD-064, SETUP.md section 22): a local
+  process on `127.0.0.1` reading the `app` database as the read-only user `mcptasks_board` (the `reference` module's
+  `sql/board-readonly-login.sql`, run by `Install-BoardLogin` with SqlClient, no sqlcmd). Password generated, only in the
+  secrets file under `board`, never on a command line or in output. State under `.secrets/board-<name>/`; Stop stops the
+  board before it drops. No Azure resource, no cost change.
+- **Image of the hosting profile** (CLD-056): without `-Image` the developer environment creates a per-run Basic Azure
+  Container Registry (`modules/container-registry.bicep`, admin user off, name `Get-RegistryName`) with the SQL server,
+  builds the image with `az acr build` from a staged context (`New-EnvBuildContext`: only what the Dockerfile copies,
+  never the repository root with `.secrets/`) and the managed identity pulls with the AcrPull role at registry scope
+  (`modules/registry-pull.bicep`; `registries` with `identity`, never a password). `-Image` creates no registry. The CI
+  never sets `deployRegistry`; its workflows and GHCR path stay as they are. The registry is in the group, so Stop needs
+  no extra step.
+- **Deployment record** (CLD-057): the subscription-level deployment `mcptasks-<run id>` outlives the group and pins its
+  location. `Invoke-AzureDown.ps1` deletes it after the group is gone (missing is fine), `Test-AzureClean.ps1` reports it,
+  Start deletes a leftover one of the same environment name and refuses any other. Never read its outputs (SQL password).
+- **Role check** (CLD-058): the object id of the signed-in user is the assignee (`Get-RoleAssigneeCandidates`); advisory only.
+- Teardown runs under `always()`; an hourly sweeper catches the rest; a budget guard fails the run above the
+  agreed estimate (CLD-017: default 1.00 USD per run).
+- Never one database per test class: fixed groups only (at most 4), at most 6 databases per run (1 fast + 4 groups + 1 system).
+- PostgreSQL is not used in Azure yet: no PostgreSQL step in the Azure tiers.
+- The Azure system stage proves only what the Azure driver runs (LT-L3, CH-15). Never write text that promises
+  stop-a-replica, restart-revision, outage or failover scenarios in Azure (CLD-028).
+- **Release pipeline** (`release.yml`, `eng/release/**`): nothing is published by an agent or a script run here;
+  the only path to nuget.org is a pushed tag, then the approval of the environment `nuget-publish`.
+  `workflow_dispatch` never publishes. Versions below `1.0.0-preview.1` are refused; the minimum is one constant
+  in `eng/release/ReleaseCommon.ps1`, only ever raised. `publish` downloads what `build-test` tested and never
+  rebuilds; `id-token: write` only in `publish`, `contents: write` only in `github-release`; no API key anywhere
+  (trusted publishing); no repository URL written in a file (the CI passes it); never `pull_request_target`.
+- No credential in any file: `pr.yml` job `secret-scan` and `release.yml` validate run `eng/Test-NoSecrets.ps1`.
+
+## Keeping SETUP.md true
+- `SETUP.md` is the Azure guide for developers. It starts with a checklist and is checked against the repository by
+  `eng/azure/Test-SetupDocs.ps1` (CLD-053, run in `pr.yml` job `script-self-tests`): paths and script names,
+  requirement IDs, resource providers, section numbers, and no document may mention the local temporary folder under
+  `docs`. The blocks between `<!-- drift:... -->` comments are machine-read: keep their shape.
+- Section numbers of SETUP.md are cited elsewhere (19 and "Credentials", 20, 22): never renumber or reuse a number,
+  append new sections.
+- Instructions for configuring CI, GitHub, GitHub Actions or NuGet publishing do not belong in the repository's
+  documentation (user decision); no comment or message may point at such instructions.
+
+## Layout
+`deploy/azure/` Bicep (`main.bicep`, `modules/` including `key-vault.bicep`, `container-registry.bicep`, `registry-pull.bicep`, `foundation/` budget and role), parameter examples, `SETUP.md` (Azure guide for developers: checklist,
+on-demand environment, "Credentials", tests that are not automatic) · `.github/workflows/` (`pr`, `azure`, `azure-sweeper`,
+`release`, `auth-tests`: manual only, CLD-055) · `eng/azure/` helper scripts (bootstrap, cost estimate, verify clean, sweeper, `Test-KeyRingProtected.ps1`; the developer
+environment `Start-AzureEnv.ps1` / `Stop-AzureEnv.ps1` / `Show-AzureEnv.ps1` with `AzureEnvCommon.ps1`; self-test
+`Test-AzureScripts.ps1`; the drift guard `Test-SetupDocs.ps1`, CLD-053) · `eng/release/` release scripts (`Get-ReleaseVersion`, `Test-Packages`,
+`Test-TemplatePackage` (dormant: the template package is deferred, four packages ship in 1.0.0-preview.1), `Wait-NuGetIndex`, `New-ConsumerSmoke`; self-test `Test-ReleaseScripts.ps1`) ·
+`eng/test-azure-fast.ps1` (the Azure fast tier, next to `eng/test-fast.ps1`).
+Not owned here: `eng/Test-NoSecrets.ps1`, `.gitleaks.toml`, `.githooks/` (repo level).

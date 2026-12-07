@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- PostgreSQL provider: implements the Storage provider contract
+       (src/McpTasks.Durable/Storage/Contracts) and ships the schema scripts. -->
+
+  <PropertyGroup>
+    <PackageId>McpTasks.Durable.PostgreSql</PackageId>
+    <Description>PostgreSQL 14+ provider for McpTasks.Durable: dialect and schema scripts, applied by the server's migrate command.</Description>
+    <RootNamespace>McpTasks.Durable.PostgreSql</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\McpTasks.Durable\McpTasks.Durable.csproj" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="McpTasks.Durable.PostgreSql.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Schema\**\*.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Public API baseline: only the UsePostgreSql extension is public (HST-003, PG-010). -->
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+</Project>

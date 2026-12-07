@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "serverName": { "value": "sql-mcptasks-<run-id>" },
+    "databaseNames": { "value": [ "g1", "g2", "g3", "g4" ] },
+    "sku": { "value": "S2" },
+    "collation": { "value": "SQL_Latin1_General_CP1_CI_AS" }
+  }
+}

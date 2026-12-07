@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs McpTasks.Conformance against the SQL Server provider, plus SQL-* spec tests
+       (RCSI, OUTPUT INTO constraints, lock escalation, guardrails). Testcontainers, Docker required. -->
+
+  <PropertyGroup>
+    <!-- Selects the namespace and the provider in the files shared with the PostgreSQL tests. -->
+    <DefineConstants>$(DefineConstants);SQLSERVER_TESTS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\McpTasks.Durable.SqlServer\McpTasks.Durable.SqlServer.csproj" />
+    <ProjectReference Include="..\..\src\McpTasks.Conformance\McpTasks.Conformance.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers.MsSql" />
+  </ItemGroup>
+
+  <!-- The class groups of the Azure SQL Database run, checked by AzureGroupsTests. -->
+  <ItemGroup>
+    <None Include="azure-groups.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The provider tests both providers run: the same test bodies, with the same assertions. -->
+  <PropertyGroup>
+    <SharedTests>..\McpTasks.Durable.PostgreSql.Tests</SharedTests>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(SharedTests)\Provider\ProviderDatabase.cs" Link="Shared\ProviderDatabase.cs" />
+    <Compile Include="$(SharedTests)\Provider\SilencingForwarder.cs" Link="Shared\SilencingForwarder.cs" />
+    <Compile Include="$(SharedTests)\Provider\TaskStatementTests.cs" Link="Shared\TaskStatementTests.cs" />
+    <Compile Include="$(SharedTests)\Provider\ClaimTests.cs" Link="Shared\ClaimTests.cs" />
+    <Compile Include="$(SharedTests)\Provider\ReaperTests.cs" Link="Shared\ReaperTests.cs" />
+    <Compile Include="$(SharedTests)\Provider\ControlStatementTests.cs" Link="Shared\ControlStatementTests.cs" />
+    <Compile Include="$(SharedTests)\Provider\CancellationTests.cs" Link="Shared\CancellationTests.cs" />
+    <Compile Include="$(SharedTests)\Provider\TelemetryDiagnosticsTests.cs" Link="Shared\TelemetryDiagnosticsTests.cs" />
+    <Compile Include="$(SharedTests)\ControlPlane\RunningControlPlane.cs" Link="Shared\RunningControlPlane.cs" />
+    <Compile Include="$(SharedTests)\ControlPlane\HeartbeatTests.cs" Link="Shared\HeartbeatTests.cs" />
+    <Compile Include="$(SharedTests)\ControlPlane\InstanceLoopTests.cs" Link="Shared\InstanceLoopTests.cs" />
+    <Compile Include="$(SharedTests)\ControlPlane\LeaderTests.cs" Link="Shared\LeaderTests.cs" />
+    <Compile Include="$(SharedTests)\Schema\HostingStartupTests.cs" Link="Shared\HostingStartupTests.cs" />
+  </ItemGroup>
+
+</Project>

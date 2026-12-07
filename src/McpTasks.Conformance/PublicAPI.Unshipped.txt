@@ -1,0 +1,130 @@
+#nullable enable
+abstract McpTasks.Conformance.DurableTasksFixture.ConfigureProvider(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, McpTasks.Conformance.ConformanceInstance! instance) -> void
+abstract McpTasks.Conformance.DurableTasksFixture.CrashAsync(McpTasks.Conformance.ConformanceInstance! instance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+abstract McpTasks.Conformance.McpTaskStoreFixture.ConfigureServer(Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! server, McpTasks.Conformance.ConformanceInstance! instance) -> void
+abstract McpTasks.Conformance.McpTaskStoreFixture.ResetAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+abstract McpTasks.Conformance.PostgreSqlDurableTasksFixture.UseProvider(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, string! connectionString) -> void
+McpTasks.Conformance.ConformanceCaller
+McpTasks.Conformance.ConformanceInstance
+McpTasks.Conformance.ConformanceInstance.<Clone>$() -> McpTasks.Conformance.ConformanceInstance!
+McpTasks.Conformance.ConformanceInstance.ConformanceInstance(string! Name, System.TimeSpan TaskTtl, int MaxConcurrentTasks) -> void
+McpTasks.Conformance.ConformanceInstance.Deconstruct(out string! Name, out System.TimeSpan TaskTtl, out int MaxConcurrentTasks) -> void
+McpTasks.Conformance.ConformanceInstance.Equals(McpTasks.Conformance.ConformanceInstance? other) -> bool
+McpTasks.Conformance.ConformanceInstance.MaxConcurrentTasks.get -> int
+McpTasks.Conformance.ConformanceInstance.MaxConcurrentTasks.init -> void
+McpTasks.Conformance.ConformanceInstance.Name.get -> string!
+McpTasks.Conformance.ConformanceInstance.Name.init -> void
+McpTasks.Conformance.ConformanceInstance.TaskTtl.get -> System.TimeSpan
+McpTasks.Conformance.ConformanceInstance.TaskTtl.init -> void
+McpTasks.Conformance.ConformanceTests<TFixture>
+McpTasks.Conformance.ConformanceTests<TFixture>.ConformanceTests(TFixture! fixture) -> void
+McpTasks.Conformance.ConformanceTests<TFixture>.Fixture.get -> TFixture!
+McpTasks.Conformance.CrossInstanceConformanceTests<TFixture>
+McpTasks.Conformance.CrossInstanceConformanceTests<TFixture>.CrossInstanceConformanceTests(TFixture! fixture) -> void
+McpTasks.Conformance.CrossInstanceConformanceTests<TFixture>.TaskCreatedThroughA_AskedForThroughBByAnotherOwner_FailsLikeAMissingTask() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.CrossInstanceConformanceTests<TFixture>.TaskCreatedThroughA_CancelledThroughB_IsCancelledOnBoth() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.CrossInstanceConformanceTests<TFixture>.TaskCreatedThroughA_ReadAndAnsweredThroughB_TheAnswerReachesTheToolOnAOnce() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Cancel_AfterTheOwnerCrashedAndBeforeItIsReaped_EndsCancelled() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Cancel_QueuedTask_EndsAtOnceAndTheToolNeverRuns() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Cancel_RunningTask_EndsAtOnceAndStopsTheTool() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Cancel_TaskWaitingForInput_EndsAtOnceAndAnswersTheToolWithCancel() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Cancel_ThroughB_EndsTheTaskAndStopsTheToolOnA() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Cancel_ToolThatIgnoresItsToken_DoesNotWaitForTheTool() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Crash_OfTheOwner_FailsItsRunningTaskAsInstanceDead() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.DurableTasksConformanceTests(TFixture! fixture) -> void
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Discover_FromAnyClient_AdvertisesTheTasksExtension(bool declareTasks) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.FailedTask_WithTheRunsOwnError_HasAStatusMessage() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Listen_ForTaskNotificationsWithTheExtension_IsAcknowledgedWithoutAnyTaskId() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Listen_ForTaskNotificationsWithoutTheExtension_IsRefusedBeforeAnyAcknowledgement() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Listen_WithoutTaskIdsAndWithoutTheExtension_IsAcknowledged(string! notifications) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Request_ForAnUnimplementedRevision_IsUnsupportedProtocolVersion(string! method) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Request_ForAnUnknownMethod_IsMethodNotFoundWithStatus404() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Request_WithoutARequiredMetaKey_IsInvalidParamsWithStatus400(string! method, string! missing) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Request_OfAnEarlierRevisionWithoutTheVersionHeader_IsStillServed() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.TaskMethod_McpNameOtherThanTheTaskId_IsAHeaderMismatchAndDoesNothing(string! method, bool missing) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.TaskMethod_WithoutTheTasksExtension_IsMissingCapabilityAndDoesNothing(string! method) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.TaskMethod_WithoutTheVersionHeader_IsAHeaderMismatchAndDoesNothing(string! method) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolCall_WithAHeaderThatDiffersOrIsMissing_IsAHeaderMismatch(string! header, string? value) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolCall_WithAVersionHeaderThatIsEarlierEmptyOrMissing_IsAHeaderMismatch(string? value) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolResult_OverTheResultLimit_CompletesWithAToolErrorThatNamesTheLimit() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Update_DeclineOrCancelWithoutContent_IsAcceptedAndReachesTheTool(string! action) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Update_ElicitationAnswerThatDoesNotFit_IsRefusedAndTheQuestionStaysOpen() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Update_OneAnswerOfACallDoesNotFit_NothingOfTheCallIsWritten() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Update_RootsAnswer_IsRefusedUnlessEveryRootHasAUri() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Update_SamplingAnswer_IsRefusedUnlessItIsACompleteResult() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Update_UnfittingAnswerThatWouldBeIgnored_IsAcknowledgedForTheOwnerOnly() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ExpiredTask_GetUpdateAndCancel_IsTheNotFoundError() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.FailedTask_WithoutAStoredResult_CarriesABuiltError() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.InputRequired_AnsweredWhileNoSlotIsFree_ReportsResumingUntilOneIs() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.InputRequired_TwoRequests_ListsTheOutstandingOnesByKey() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.InputRequest_FromAClientWithoutElicitation_IsNeverAskedAndTheToolFails() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Request_WithAnOriginThatIsNotAllowed_Is403AndRunsNothing() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Request_WithoutAnOriginOrWithAnAllowedOne_IsServed(string? origin) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.RunningTask_TtlElapsed_IsReadAsFailedForOneMoreTtlAndThenNotFound() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ManyTasks_ClaimedByTwoInstances_EachRunsOnce() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.OwnerResolver_Fails_IsAnInternalErrorWithoutDetailsAndNothingHappens() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.OwnerResolver_ThrowsAProtocolError_ReachesTheClientUnchangedAndNothingHappens() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Task_EnqueuedOnAFullInstance_IsClaimedByTheOther() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.Task_FromRunningToFinished_ReportsItsTimesMessageAndPollInterval() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolCall_UnknownTool_IsInvalidParams() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolCall_WithNoFreeSlot_RepliesWithTheStoredQueuedTask() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolCall_WithoutTheTasksExtension_HasHttpStatus400(bool declareTasks, string! revision) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.ToolCall_WithoutTheTasksExtension_IsRefusedAndCreatesNothing(bool declareTasks, string! revision) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.UnknownTask_MissingForeignOrOfAnotherForm_IsTheNotFoundError() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksConformanceTests<TFixture>.UpdateAndCancel_OfAReadableTask_ReplyWithAnEmptyAcknowledgement() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.DurableTasksFixture
+McpTasks.Conformance.DurableTasksFixture.ApplySchemaAsync(System.Action<McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!>! useProvider, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+McpTasks.Conformance.DurableTasksFixture.DurableTasksFixture() -> void
+McpTasks.Conformance.McpTaskStoreFixture
+McpTasks.Conformance.McpTaskStoreFixture.McpTaskStoreFixture() -> void
+McpTasks.Conformance.PostgreSqlDurableTasksFixture
+McpTasks.Conformance.PostgreSqlDurableTasksFixture.PostgreSqlDurableTasksFixture() -> void
+McpTasks.Conformance.SqlServerDurableTasksFixture
+McpTasks.Conformance.SqlServerDurableTasksFixture.SqlServerDurableTasksFixture() -> void
+abstract McpTasks.Conformance.SqlServerDurableTasksFixture.UseProvider(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, string! connectionString) -> void
+override McpTasks.Conformance.SqlServerDurableTasksFixture.CrashAsync(McpTasks.Conformance.ConformanceInstance! instance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.SqlServerDurableTasksFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.SqlServerDurableTasksFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.SqlServerDurableTasksFixture.ResetAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+override sealed McpTasks.Conformance.SqlServerDurableTasksFixture.ConfigureProvider(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, McpTasks.Conformance.ConformanceInstance! instance) -> void
+virtual McpTasks.Conformance.SqlServerDurableTasksFixture.Image.get -> string!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.Answers_RepeatedAndDifferent_OnlyTheFirstReachesTheToolOnce() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.Answers_SentAtTheSameTime_ExactlyOneReachesTheTool() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.Answers_WithAnUnknownKey_IgnoresItAndDeliversTheOthers() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.Cancel_RunningTask_IsAcknowledgedAndEndsCancelled() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.CancelledTask_ToolReturnsAfterwards_StaysCancelled() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.EndedTask_CancelledAndAnswered_IsAcknowledgedAndNeverChanges(string! tool, string! status) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.FinishedTask_OfAnotherOwner_FailsLikeAMissingTask() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.FinishedTask_TtlElapsed_IsNotFound() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.Get_WhileTheTaskEnds_IsNeverNotFound() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.RunningTask_OfAnotherOwner_FailsLikeAMissingTaskAndIsUntouched(string! issuer, string! subject) -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.RunningTask_TtlElapsed_IsNotFound() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.TaskStoreConformanceTests(TFixture! fixture) -> void
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.ToolCall_Accepted_CreatesATaskThatIsReadUntilItsResult() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.ToolFailure_OrdinaryException_CompletesWithAnErrorResult() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.ToolFailure_ProtocolError_FailsWithThatError() -> System.Threading.Tasks.Task!
+McpTasks.Conformance.TaskStoreConformanceTests<TFixture>.WaitingTask_AnsweredByAnotherOwner_FailsLikeAMissingTaskAndDeliversNothing() -> System.Threading.Tasks.Task!
+override McpTasks.Conformance.ConformanceInstance.Equals(object? obj) -> bool
+override McpTasks.Conformance.ConformanceInstance.GetHashCode() -> int
+override McpTasks.Conformance.ConformanceInstance.ToString() -> string!
+override McpTasks.Conformance.DurableTasksFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.PostgreSqlDurableTasksFixture.CrashAsync(McpTasks.Conformance.ConformanceInstance! instance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.PostgreSqlDurableTasksFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.PostgreSqlDurableTasksFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
+override McpTasks.Conformance.PostgreSqlDurableTasksFixture.ResetAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+override sealed McpTasks.Conformance.DurableTasksFixture.ConfigureServer(Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! server, McpTasks.Conformance.ConformanceInstance! instance) -> void
+override sealed McpTasks.Conformance.DurableTasksFixture.SupportsSecondInstance.get -> bool
+override sealed McpTasks.Conformance.PostgreSqlDurableTasksFixture.ConfigureProvider(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, McpTasks.Conformance.ConformanceInstance! instance) -> void
+static McpTasks.Conformance.ConformanceCaller.Of(ModelContextProtocol.Server.MessageContext! context) -> McpTasks.Durable.Hosting.Contracts.McpTaskOwner!
+static McpTasks.Conformance.ConformanceInstance.operator !=(McpTasks.Conformance.ConformanceInstance? left, McpTasks.Conformance.ConformanceInstance? right) -> bool
+static McpTasks.Conformance.ConformanceInstance.operator ==(McpTasks.Conformance.ConformanceInstance? left, McpTasks.Conformance.ConformanceInstance? right) -> bool
+virtual McpTasks.Conformance.ConformanceTests<TFixture>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+virtual McpTasks.Conformance.ConformanceTests<TFixture>.InitializeAsync() -> System.Threading.Tasks.ValueTask
+virtual McpTasks.Conformance.DurableTasksFixture.UseRequestProtection.get -> bool
+virtual McpTasks.Conformance.DurableTasksFixture.ConfigureOptions(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options) -> void
+virtual McpTasks.Conformance.McpTaskStoreFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+virtual McpTasks.Conformance.McpTaskStoreFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
+virtual McpTasks.Conformance.McpTaskStoreFixture.SupportsSecondInstance.get -> bool
+virtual McpTasks.Conformance.PostgreSqlDurableTasksFixture.Image.get -> string!

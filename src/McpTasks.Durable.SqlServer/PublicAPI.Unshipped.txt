@@ -1,0 +1,3 @@
+#nullable enable
+McpTasks.Durable.SqlServer.SqlServerDurableTasksOptionsExtensions
+static McpTasks.Durable.SqlServer.SqlServerDurableTasksOptionsExtensions.UseSqlServer(this McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, string! connectionString) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!

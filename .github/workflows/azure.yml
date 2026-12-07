@@ -1,0 +1,308 @@
+name: azure
+
+# The run name carries the tier and the commit, so that release.yml can find the Azure evidence of a commit
+# exactly (CLD-021, CLD-031). A schedule counts as tier full.
+run-name: azure ${{ github.event_name == 'schedule' && 'full' || inputs.tier }} ${{ github.sha }}
+
+# Azure fast and full tiers (CLD-021). Manual, or nightly when the repository variable AZURE_NIGHTLY is 'true'.
+# Every job that touches Azure uses the GitHub Environment `azure` (its required reviewers are the cost
+# control); teardown uses `azure-teardown` (no reviewers) so cleanup never waits for a person.
+# Actions are pinned to major tags.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: 'fast = core unit tests + SQL Server conformance on Azure SQL; full = fast + all SQL Server provider tests in groups (+ system scenarios when AZURE_STAGE2 is true)'
+        type: choice
+        options: [fast, full]
+        default: fast
+  schedule:
+    - cron: '17 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-ci
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  plan:
+    # Never for forks. The schedule runs only when AZURE_NIGHTLY is 'true'.
+    if: ${{ !github.event.repository.fork && (github.event_name != 'schedule' || vars.AZURE_NIGHTLY == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_id: ${{ steps.plan.outputs.run_id }}
+      tier: ${{ steps.plan.outputs.tier }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      groups: ${{ steps.count.outputs.groups }}
+      stage2: ${{ steps.plan.outputs.stage2 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Plan
+        id: plan
+        shell: pwsh
+        env:
+          INPUT_TIER: ${{ inputs.tier }}
+          EVENT: ${{ github.event_name }}
+          STAGE2: ${{ vars.AZURE_STAGE2 }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          $tier = if ($env:EVENT -eq 'schedule') { 'full' } else { $env:INPUT_TIER }
+          if ($tier -notin 'fast', 'full') { throw "Unknown tier '$tier'" }
+          . ./eng/azure/AzureCommon.ps1
+          Assert-RunId $env:RUN_ID
+          $stage2 = if ($env:STAGE2 -eq 'true') { 'true' } else { 'false' }
+          "run_id=$($env:RUN_ID)" | Add-Content $env:GITHUB_OUTPUT
+          "tier=$tier"            | Add-Content $env:GITHUB_OUTPUT
+          "stage2=$stage2"        | Add-Content $env:GITHUB_OUTPUT
+          Write-Host "Run $($env:RUN_ID), tier $tier, stage 2 $stage2"
+      - name: Test groups
+        id: matrix
+        if: ${{ steps.plan.outputs.tier == 'full' }}
+        shell: pwsh
+        run: ./eng/azure/New-GroupMatrix.ps1 -OutputName matrix
+      - name: Group count
+        id: count
+        if: ${{ steps.plan.outputs.tier == 'full' }}
+        shell: pwsh
+        env:
+          MATRIX: ${{ steps.matrix.outputs.matrix }}
+        run: |
+          $n = @(($env:MATRIX | ConvertFrom-Json).include).Count
+          "groups=$n" | Add-Content $env:GITHUB_OUTPUT
+
+  azure-up:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy the run's resource group and SQL server
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OWNER: ${{ github.actor }}
+        run: |
+          . ./eng/azure/AzureCommon.ps1
+          ./eng/azure/Invoke-AzureUp.ps1 -RunId $env:RUN_ID -Location $env:LOCATION -Owner $env:OWNER -RunnerIp (Get-RunnerIp)
+
+  azure-fast:
+    needs: [plan, azure-up]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Create the database (one S1, one billed hour)
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase fast -Names fast -Sku S1
+      - name: Azure fast tier
+        shell: pwsh
+        run: ./eng/test-azure-fast.ps1
+      - name: Delete the database
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+        run: ./eng/azure/Remove-RunDatabase.ps1 -RunId $env:RUN_ID -Names fast
+
+  azure-full:
+    if: ${{ needs.plan.outputs.tier == 'full' }}
+    needs: [plan, azure-up, azure-fast]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Create the group's database (S2)
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+          GROUP: ${{ matrix.name }}
+        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase $env:GROUP -Names $env:GROUP -Sku S2
+      - name: Run the group
+        shell: pwsh
+        env:
+          GROUP: ${{ matrix.name }}
+        run: ./eng/azure/Invoke-AzureFullGroup.ps1 -GroupName $env:GROUP
+      - name: Upload results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.name }}
+          path: '**/TestResults/**'
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Delete the group's database
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+          GROUP: ${{ matrix.name }}
+        run: ./eng/azure/Remove-RunDatabase.ps1 -RunId $env:RUN_ID -Names $env:GROUP
+
+  azure-system:
+    # Runs the system scenarios the Azure driver supports: today LT-L3 (four SQL Server rows) and CH-15.
+    # CH-03, CH-04, CH-06 and LT-L2 are skipped here (no kill, pause, outage or CPU-limit driver) and run only
+    # on Compose; this job does NOT prove stop-a-replica, failover or outage behaviour (CLD-028).
+    # 150 minutes: about 90 of active time plus image build, deployment, migrate and teardown margin.
+    if: ${{ needs.plan.outputs.tier == 'full' && vars.AZURE_STAGE2 == 'true' }}
+    needs: [plan, azure-up, azure-full]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push the sample server image
+        id: image
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.run_id }}
+        run: |
+          image="ghcr.io/${REPO,,}/mcptasks-sample-server:${TAG}"
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker build -f samples/McpTasks.Sample.Server/Dockerfile -t "$image" .
+          docker push "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Create the system database (S2)
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase system -Names system -Sku S2
+      # The hosting deployment also creates the run's Key Vault, its key and the managed identity of the app and
+      # the job (CLD-040). The key ring in the task database is always wrapped with that key (CLD-041).
+      - name: Deploy the Key Vault, the migrate job, and run migrate (creates the first key ring key)
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OWNER: ${{ github.actor }}
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          . ./eng/azure/AzureCommon.ps1
+          $ip = Get-RunnerIp
+          ./eng/azure/Invoke-AzureUp.ps1 -RunId $env:RUN_ID -Location $env:LOCATION -Owner $env:OWNER -DeployHosting -SkipApp -AllowAzureServices -Image $env:IMAGE -AllowedIpRanges $ip -Database system
+          ./eng/azure/Invoke-AzureMigrate.ps1 -RunId $env:RUN_ID
+      - name: Verify the key ring is wrapped with Key Vault (after migrate)
+        shell: pwsh
+        run: ./eng/azure/Test-KeyRingProtected.ps1
+      - name: Deploy the sample server and wait until it is ready
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+          LOCATION: ${{ vars.AZURE_LOCATION }}
+          OWNER: ${{ github.actor }}
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          . ./eng/azure/AzureCommon.ps1
+          $ip = Get-RunnerIp
+          ./eng/azure/Invoke-AzureUp.ps1 -RunId $env:RUN_ID -Location $env:LOCATION -Owner $env:OWNER -DeployHosting -AllowAzureServices -Image $env:IMAGE -AllowedIpRanges $ip -Database system
+          ./eng/azure/Wait-AzureApp.ps1 -RunId $env:RUN_ID
+      - name: Verify the key ring is still wrapped with Key Vault (after the app is up)
+        shell: pwsh
+        run: ./eng/azure/Test-KeyRingProtected.ps1
+      - name: System scenarios on Container Apps (LT-L3, CH-15; the others are skipped, see CLD-028)
+        shell: pwsh
+        run: dotnet test --project tests/McpTasks.SystemTests --filter-trait "Category=System"
+      - name: Delete the system database
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+        run: ./eng/azure/Remove-RunDatabase.ps1 -RunId $env:RUN_ID -Names system
+
+  azure-down:
+    # Always: also after a failed or cancelled run. Skipped only when azure-up never started.
+    if: ${{ always() && needs.azure-up.result != 'skipped' }}
+    needs: [plan, azure-up, azure-fast, azure-full, azure-system]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: azure-teardown
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Delete the resource group, purge the soft-deleted Key Vault and verify that nothing is left
+        shell: pwsh
+        env:
+          RUN_ID: ${{ needs.plan.outputs.run_id }}
+        run: ./eng/azure/Invoke-AzureDown.ps1 -RunId $env:RUN_ID
+      - name: Cost estimate (fails above the budget)
+        if: ${{ always() }}
+        shell: pwsh
+        env:
+          TIER: ${{ needs.plan.outputs.tier }}
+          GROUPS_COUNT: ${{ needs.plan.outputs.groups }}
+          STAGE2: ${{ needs.plan.outputs.stage2 }}
+          # 1.00 unless the repository deliberately raises it; the stage 2 estimate is 1.12 (CLD-017)
+          BUDGET: ${{ vars.AZURE_BUDGET_USD || '1.00' }}
+        run: |
+          $a = @('-Tier', $env:TIER)
+          if ($env:TIER -eq 'full') { $a += @('-Groups', $env:GROUPS_COUNT) }
+          if ($env:TIER -eq 'full' -and $env:STAGE2 -eq 'true') { $a += '-Stage2' }
+          ./eng/azure/Get-RunCostEstimate.ps1 @a -BudgetUsd ([double]::Parse($env:BUDGET, [Globalization.CultureInfo]::InvariantCulture))

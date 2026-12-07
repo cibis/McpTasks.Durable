@@ -1,0 +1,7 @@
+#!/bin/sh
+# Pre-commit hook: refuses a commit that contains a credential (layer 2 of 3; see .gitignore and
+# deploy/azure/SETUP.md, "Credentials"). Enable once per clone:  git config core.hooksPath .githooks
+# Bypassing it with --no-verify does not help: The CI workflows run the same scan again.
+root="$(git rev-parse --show-toplevel)"
+if command -v pwsh >/dev/null 2>&1; then ps=pwsh; else ps=powershell; fi
+exec "$ps" -NoProfile -File "$root/eng/Test-NoSecrets.ps1" -Staged

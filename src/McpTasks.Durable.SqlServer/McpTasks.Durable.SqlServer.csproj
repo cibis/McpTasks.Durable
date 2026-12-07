@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SQL Server provider: implements the Storage provider contract
+       (src/McpTasks.Durable/Storage/Contracts) and ships the schema scripts. -->
+
+  <PropertyGroup>
+    <PackageId>McpTasks.Durable.SqlServer</PackageId>
+    <Description>SQL Server 2019+ and Azure SQL provider for McpTasks.Durable: dialect and schema scripts, applied by the server's migrate command.</Description>
+    <RootNamespace>McpTasks.Durable.SqlServer</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\McpTasks.Durable\McpTasks.Durable.csproj" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="McpTasks.Durable.SqlServer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Schema\**\*.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Public API baseline: only the UseSqlServer extension is public (HST-003, SQL-012). -->
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,4 @@
+#nullable enable
+McpTasks.Durable.PostgreSql.PostgreSqlDurableTasksOptionsExtensions
+static McpTasks.Durable.PostgreSql.PostgreSqlDurableTasksOptionsExtensions.UsePostgreSql(this McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, string! connectionString) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!
+static McpTasks.Durable.PostgreSql.PostgreSqlDurableTasksOptionsExtensions.UsePostgreSql(this McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options, string! connectionString, string! controlConnectionString) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!

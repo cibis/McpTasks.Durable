@@ -1,0 +1,46 @@
+name: azure-sweeper
+
+# Safety net (CLD-022): hourly, deletes run resource groups whose `expires` tag has passed.
+# Uses the GitHub Environment `azure-teardown` (no required reviewers: it must not wait for a person).
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would be deleted'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-sweeper
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    # Never for forks; only when the Azure setup exists (AZURE_CLIENT_ID is set).
+    if: ${{ !github.event.repository.fork && vars.AZURE_CLIENT_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: azure-teardown
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Remove expired runs
+        shell: pwsh
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if ($env:DRY_RUN -eq 'true') { ./eng/azure/Remove-ExpiredRuns.ps1 -DryRun }
+          else { ./eng/azure/Remove-ExpiredRuns.ps1 }

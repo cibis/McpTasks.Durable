@@ -1,0 +1,45 @@
+name: auth-tests
+
+# The authenticated sample tests (CLD-055). Manual only: workflow_dispatch and nothing else. Never add a
+# schedule, pull_request, push or workflow_call trigger (Test-AzureScripts.ps1 fails if you do).
+# No Azure, no secret, no environment, read-only token. Docker is available on ubuntu-latest: Testcontainers
+# starts PostgreSQL and Keycloak; the Keycloak image is pulled once per run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      includeSlow:
+        description: 'Include the test marked Slow=true (about 8 more minutes)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auth-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  auth-tests:
+    # Never for forks.
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.includeSlow && 60 || 30 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build (warnings are errors)
+        run: dotnet build
+      - name: Test without the slow test
+        if: ${{ !inputs.includeSlow }}
+        run: dotnet test --project tests/McpTasks.AuthenticatedSample.Tests --no-build --filter-not-trait "Slow=true"
+      - name: Test with the slow test
+        if: ${{ inputs.includeSlow }}
+        run: dotnet test --project tests/McpTasks.AuthenticatedSample.Tests --no-build

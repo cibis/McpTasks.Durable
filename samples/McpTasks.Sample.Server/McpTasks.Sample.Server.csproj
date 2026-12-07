@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The reference server (REF-002). The executable is mcp-server, so a container runs
+       /app/mcp-server, /app/mcp-server migrate and /app/mcp-server prestop. -->
+
+  <PropertyGroup>
+    <AssemblyName>mcp-server</AssemblyName>
+    <RootNamespace>McpTasks.Sample.Server</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The providers bring the core package, the MCP SDK and their database drivers. -->
+    <ProjectReference Include="..\..\src\McpTasks.Durable.PostgreSql\McpTasks.Durable.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\McpTasks.Durable.SqlServer\McpTasks.Durable.SqlServer.csproj" />
+    <!-- REF-026: optional protection of the key ring with Azure Key Vault. -->
+    <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" />
+    <PackageReference Include="Azure.Identity" />
+  </ItemGroup>
+
+</Project>

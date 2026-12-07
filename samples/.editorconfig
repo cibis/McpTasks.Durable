@@ -1,0 +1,3 @@
+[*.cs]
+# Samples are application code: there is no synchronization context to avoid capturing.
+dotnet_diagnostic.CA2007.severity = none

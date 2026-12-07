@@ -1,0 +1,22 @@
+namespace McpTasks.Sample.Server;
+
+/// <summary>The settings of the sample itself, from the configuration section <c>Sample</c>.</summary>
+/// <remarks>REF-002</remarks>
+internal sealed class SampleOptions
+{
+    /// <summary>The name in logs, tool results and instance labels. Default: the machine name.</summary>
+    public string? InstanceName { get; set; }
+
+    /// <summary>The Data Protection application name. It must be the same on every instance.</summary>
+    public string DataProtectionApplicationName { get; set; } = "mcp-tasks-sample";
+
+    /// <summary>
+    /// Takes the task owner from the <c>X-Sample-Owner</c> header, without any authentication. For
+    /// tests and local use only. When false, the library's default applies and, as the sample
+    /// configures no authentication, every task call is refused.
+    /// </summary>
+    public bool TrustOwnerHeader { get; set; }
+
+    /// <summary>Serves the library's metrics as JSON at <c>/sample/metrics</c>.</summary>
+    public bool ExposeMetrics { get; set; }
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "postgres",
+    "listen": "0.0.0.0:5432",
+    "upstream": "db:5432",
+    "enabled": true
+  },
+  {
+    "name": "sqlserver",
+    "listen": "0.0.0.0:1433",
+    "upstream": "db-sqlserver:1433",
+    "enabled": true
+  }
+]

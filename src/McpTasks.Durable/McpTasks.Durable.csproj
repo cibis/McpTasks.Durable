@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Core package. Modules are folders, not assemblies:
+         Hosting/  Protocol/  Storage/  Execution/  ControlPlane/  Telemetry/
+       Each module exposes its cross-module surface only through its Contracts/ folder.
+       See CLAUDE.md in this folder and docs/contracts.md. -->
+
+  <PropertyGroup>
+    <PackageId>McpTasks.Durable</PackageId>
+    <Description>Durable, multi-instance MCP Tasks for .NET: a database-backed queue with fenced claims, crash detection and cross-instance cancellation. No database driver; add a provider package.</Description>
+    <RootNamespace>McpTasks.Durable</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="ModelContextProtocol.Extensions.Tasks" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="McpTasks.Durable.PostgreSql" />
+    <InternalsVisibleTo Include="McpTasks.Durable.SqlServer" />
+    <InternalsVisibleTo Include="McpTasks.Durable.Tests" />
+    <InternalsVisibleTo Include="McpTasks.Durable.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="McpTasks.Durable.SqlServer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Public API baseline (Microsoft.CodeAnalysis.PublicApiAnalyzers). -->
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,50 @@
+{
+  "note": "Test classes of this project (Conformance classes excluded: the conformance suite runs in the fast tier, in another process, because its fixture and ExternalClassGate each have their own semaphore) for the Azure SQL Database CI run: one group per job, each job with its own empty database in MCPTASKS_SQLSERVER_CONNECTION, run with --filter-not-trait \"Server=Own\". At most 4 groups (cost guard). Durations are ESTIMATES in seconds (g1 125, g2 123, g3 128, g4 123 of about 500 s for the non-Own classes, counted from the tests and what each class does) to be refined from the first Azure run's timings. ownServer: classes whose tests all need their own server; they never run in Azure. Rules are checked by AzureGroupsTests.",
+  "groups": [
+    {
+      "name": "g1",
+      "classes": [
+        "McpTasks.Durable.SqlServer.Tests.ControlPlane.LongCleanerRunTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.CancellationTests",
+        "McpTasks.Durable.SqlServer.Tests.Schema.SchemaTests"
+      ]
+    },
+    {
+      "name": "g2",
+      "classes": [
+        "McpTasks.Durable.SqlServer.Tests.ControlPlane.HeartbeatTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.DialectTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.TaskStatementTests",
+        "McpTasks.Durable.SqlServer.Tests.Schema.MigrationTests",
+        "McpTasks.Durable.SqlServer.Tests.Schema.RegistrationTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.TelemetryDiagnosticsTests"
+      ]
+    },
+    {
+      "name": "g3",
+      "classes": [
+        "McpTasks.Durable.SqlServer.Tests.Provider.ConnectionTests",
+        "McpTasks.Durable.SqlServer.Tests.ControlPlane.LeaderTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.ControlStatementTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.ClaimTests",
+        "McpTasks.Durable.SqlServer.Tests.Schema.RoleTests"
+      ]
+    },
+    {
+      "name": "g4",
+      "classes": [
+        "McpTasks.Durable.SqlServer.Tests.Provider.KnownLimitTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.ReaperTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.CollationTests",
+        "McpTasks.Durable.SqlServer.Tests.Schema.GuardrailTests",
+        "McpTasks.Durable.SqlServer.Tests.ControlPlane.InstanceLoopTests",
+        "McpTasks.Durable.SqlServer.Tests.Schema.HostingStartupTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.ProviderContractTests"
+      ]
+    }
+  ],
+  "ownServer": [
+    "McpTasks.Durable.SqlServer.Tests.Provider.DiagnosticsTests",
+    "McpTasks.Durable.SqlServer.Tests.Schema.OldestSupportedVersionTests"
+  ]
+}

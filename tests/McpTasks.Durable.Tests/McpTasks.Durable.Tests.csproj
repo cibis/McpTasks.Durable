@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Unit tests for the core package, one folder per module (Hosting/, Protocol/, Storage/,
+       Execution/, ControlPlane/, Telemetry/). Written from docs/specs and Contracts/ only. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\McpTasks.Durable\McpTasks.Durable.csproj" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+
+</Project>

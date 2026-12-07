@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "amount": { "value": 20 },
+    "startDate": { "value": "<first day of the current month, yyyy-MM-dd>" },
+    "contactEmails": { "value": [ "<alert recipient address>" ] }
+  }
+}

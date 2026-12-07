@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>McpTasks runtime board</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232b6cb0'/%3E%3Crect x='3' y='4' width='10' height='2' fill='white'/%3E%3Crect x='3' y='7' width='7' height='2' fill='white'/%3E%3Crect x='3' y='10' width='9' height='2' fill='white'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #1c2330; --muted: #5d6879; --line: #dde1e8;
+  --accent: #2b6cb0; --warn-bg: #fdecea; --warn-ink: #8a1c13;
+  --c-completed: #2e8b57; --c-cancelled: #6b7a90; --c-tool_error: #d9822b; --c-instance_dead: #c0392b;
+  --c-drained: #7e57c2; --c-fenced: #c2397f; --c-ttl: #a68a1c; --c-input_timeout: #1d8a99; --c-failed: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161d; --panel: #1b212b; --ink: #e5e9f0; --muted: #98a3b5; --line: #2c3544;
+    --accent: #6aa9f0; --warn-bg: #3b1714; --warn-ink: #ffb4aa;
+    --c-completed: #4fc083; --c-cancelled: #94a3b8; --c-tool_error: #f0a050; --c-instance_dead: #ef6b5b;
+    --c-drained: #a98ae8; --c-fenced: #e866a8; --c-ttl: #d9bd48; --c-input_timeout: #4fc3d3; --c-failed: #ef6b5b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-x: hidden; }
+header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline; padding: 12px 16px;
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 16px; margin: 0; }
+header .meta { color: var(--muted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c-completed); margin-right: 5px; }
+.dot.bad { background: var(--c-instance_dead); }
+#banner { display: none; margin: 12px 16px 0; padding: 10px 14px; border-radius: 6px;
+  background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--c-instance_dead); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 16px; padding: 16px; align-items: start; }
+@media (max-width: 1100px) { main { grid-template-columns: minmax(0, 1fr); } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+.col { display: grid; gap: 16px; min-width: 0; }
+.lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.lane { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--bg); min-width: 0; }
+.lane.dead, .lane.gone { opacity: .55; filter: grayscale(.8); }
+.lane-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 6px; }
+.lane-head .name { font-weight: 650; font-size: 15px; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
+.badge.active { color: var(--c-completed); border-color: var(--c-completed); }
+.badge.dead, .badge.gone { color: var(--c-instance_dead); border-color: var(--c-instance_dead); }
+.badge.leader { color: var(--accent); border-color: var(--accent); }
+.kv { color: var(--muted); font-size: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  border-radius: 6px; padding: 7px 9px; margin-top: 6px; min-width: 0; }
+.card.input_required { border-left-color: var(--c-ttl); }
+.card .top { display: flex; justify-content: space-between; gap: 8px; }
+.card .tool { font-weight: 600; }
+.card .msg { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.card .times { font-size: 12px; color: var(--muted); }
+.empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.chip { font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.list { max-height: 360px; overflow: auto; font-size: 12.5px; }
+.row { display: grid; grid-template-columns: 52px 112px minmax(0, 1fr); gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.row .t { color: var(--muted); }
+.row .d { overflow-wrap: anywhere; }
+.tag { display: inline-block; font-weight: 600; }
+.tag::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--col, var(--muted)); }
+.feed { max-height: 320px; overflow: auto; font-size: 12.5px; }
+.feed .row { grid-template-columns: 64px minmax(0, 1fr); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; font-size: 12.5px; margin-top: 8px; }
+.stats b { display: block; font-size: 15px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; margin-top: 6px; }
+svg { width: 100%; height: auto; display: block; }
+svg text { fill: var(--muted); font-size: 10px; }
+svg .grid { stroke: var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>McpTasks runtime board</h1>
+  <span class="meta"><span id="dot" class="dot"></span><span id="conn">connecting</span></span>
+  <span class="meta" id="provider"></span>
+  <span class="meta" id="leader"></span>
+  <span class="meta" id="updated"></span>
+</header>
+<div id="banner" role="alert"></div>
+<main>
+  <div class="col">
+    <section><h2>Queue</h2><div id="queue"></div></section>
+    <section><h2>Instances</h2><div id="lanes" class="lanes"></div></section>
+    <section><h2>Event feed (last 100)</h2><div id="feed" class="feed"></div></section>
+  </div>
+  <div class="col">
+    <section><h2>Finished per minute, last 30 min</h2><div id="chart"></div><div id="legend" class="legend"></div><div id="stats" class="stats"></div></section>
+    <section><h2>Recent outcomes (last 50)</h2><div id="finished" class="list"></div></section>
+  </div>
+</main>
+<script>
+"use strict";
+const REASONS = ["completed", "cancelled", "tool_error", "instance_dead", "drained", "fenced", "ttl", "input_timeout", "failed"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ALIAS = { expired: "instance_dead" };
+const col = (o) => { o = ALIAS[o] || o; return `var(--c-${REASONS.includes(o) ? o : "cancelled"})`; };
+const tag = (o) => `<span class="tag" style="--col:${col(o)}">${esc(o)}</span>`;
+const DEAD_VISIBLE_SECONDS = 600;
+
+function dur(ms) {
+  if (ms == null) return "-";
+  const s = ms / 1000;
+  if (s < 1) return Math.round(ms) + " ms";
+  if (s < 59.5) return s.toFixed(s < 10 ? 1 : 0) + " s";
+  const total = Math.round(s);
+  const m = Math.floor(total / 60);
+  if (m < 60) return m + "m " + (total % 60) + "s";
+  return Math.floor(m / 60) + "h " + (m % 60) + "m";
+}
+const owner = (i, s) => (i ? s + " @ " + i : s);
+const clock = (d) => new Date(d).toLocaleTimeString([], { hour12: false });
+
+let events = [];
+let snap = null;
+
+function render(s) {
+  snap = s;
+  $("provider").textContent = "provider: " + s.provider;
+  const leader = s.instances.find((i) => i.leader);
+  $("leader").textContent = "leader: " + (leader ? leader.name : "none");
+  $("updated").textContent = "database snapshot " + clock(s.takenAt);
+  const b = $("banner");
+  if (s.error) { b.style.display = "block"; b.textContent = "Database error, retrying every second: " + s.error; }
+  else b.style.display = "none";
+  renderQueue(s);
+  renderLanes(s);
+  renderFinished(s);
+  renderChart(s);
+}
+
+function renderQueue(s) {
+  const queued = s.tasks.filter((t) => t.status === "queued");
+  const chips = queued.slice(0, 40).map((t) =>
+    `<span class="chip" title="${esc(owner(t.ownerIssuer, t.ownerSubject))}">${esc(t.tool)} ${esc(t.ownerSubject)} · ${dur(t.queuedAgeMs)}</span>`).join("");
+  $("queue").innerHTML = `<div><b>${s.queue.depth}</b> queued · oldest <b>${s.queue.oldestAgeMs == null ? "-" : dur(s.queue.oldestAgeMs)}</b></div>` +
+    (chips ? `<div class="chips">${chips}${queued.length > 40 ? `<span class="chip">+${queued.length - 40} more</span>` : ""}</div>` : `<div class="empty">Nothing waiting.</div>`);
+}
+
+function card(t) {
+  const running = t.claimedAgeMs != null ? "running " + dur(t.claimedAgeMs) : "";
+  const inputs = t.openInputs > 0 ? ` · <b>waiting for input (${t.openInputs})</b>` : "";
+  return `<div class="card ${esc(t.status)}" title="task ${esc(t.taskId)}">
+    <div class="top"><span class="tool">${esc(t.tool)}</span><span class="badge">${esc(t.status)}</span></div>
+    <div title="${esc(owner(t.ownerIssuer, t.ownerSubject))}">${esc(t.ownerSubject || "(no owner)")}</div>
+    ${t.statusMessage ? `<div class="msg">${esc(t.statusMessage)}</div>` : ""}
+    <div class="times">${running}${running ? " · " : ""}waited ${dur(t.queueWaitMs)}${inputs}</div></div>`;
+}
+
+function renderLanes(s) {
+  const working = s.tasks.filter((t) => t.status !== "queued");
+  const known = new Set(s.instances.map((i) => i.id));
+  const lanes = s.instances
+    .filter((i) => i.state === "active" || (i.deadForSeconds ?? 0) < DEAD_VISIBLE_SECONDS || working.some((t) => t.instanceId === i.id))
+    .sort((a, b) => ((a.state === "active") === (b.state === "active") ? a.name.localeCompare(b.name) : a.state === "active" ? -1 : 1))
+    .map((i) => {
+      const mine = working.filter((t) => t.instanceId === i.id);
+      const lease = i.state !== "active"
+        ? `${i.state === "gone" ? "gone" : "dead"}: <b>${esc(i.deadReason || "unknown")}</b>${i.deadForSeconds != null ? " for " + dur(i.deadForSeconds * 1000) : ""}`
+        : i.leaseInSeconds >= 0 ? `lease ${i.leaseInSeconds.toFixed(1)} s` : `<b>lease expired ${Math.abs(i.leaseInSeconds).toFixed(1)} s ago</b>`;
+      const labels = Object.entries(i.labels).filter(([k]) => k !== "name").map(([k, v]) => k + "=" + v).join(", ");
+      return `<div class="lane ${i.state}">
+        <div class="lane-head"><span class="name">${esc(i.name)}</span>
+          <span class="badge ${i.state}">${esc(i.state)}</span>${i.leader ? '<span class="badge leader">leader</span>' : ""}</div>
+        <div class="kv">${lease} · ${i.claims15m} claims / 15 min<br>${esc(i.id)}${labels ? "<br>" + esc(labels) : ""}</div>
+        ${mine.map(card).join("") || '<div class="empty">No running tasks.</div>'}</div>`;
+    });
+  const orphans = working.filter((t) => !t.instanceId || !known.has(t.instanceId));
+  if (orphans.length) {
+    lanes.push(`<div class="lane dead"><div class="lane-head"><span class="name">no instance row</span></div>
+      <div class="kv">tasks whose instance has no row, waiting for the reaper</div>${orphans.map(card).join("")}</div>`);
+  }
+  $("lanes").innerHTML = lanes.join("") || '<div class="empty">No instances registered.</div>';
+}
+
+function renderFinished(s) {
+  const names = Object.fromEntries(s.instances.map((i) => [i.id, i.name]));
+  $("finished").innerHTML = s.finished.map((f) =>
+    `<div class="row"><span class="t">${dur(f.endedAgoMs)}</span><span>${tag(f.outcome)}</span>
+     <span class="d">${esc(f.tool)} · ${esc(f.ownerSubject)}${f.instanceId ? " · " + esc(names[f.instanceId] || f.instanceId.slice(0, 8)) : ""}
+     · wait ${dur(f.queuedMs)} · run ${dur(f.runMs)}${f.statusMessage && f.outcome !== "completed" ? "<br>" + esc(f.statusMessage) : ""}</span></div>`).join("")
+    || '<div class="empty">No finished tasks yet.</div>';
+  const st = s.stats;
+  $("stats").innerHTML = `<div><b>${st.count}</b>finished, 30 min</div><div></div>
+    <div><b>${dur(st.avgQueuedMs)}</b>avg queued</div><div><b>${dur(st.maxQueuedMs)}</b>max queued</div>
+    <div><b>${dur(st.avgRunMs)}</b>avg run</div><div><b>${dur(st.maxRunMs)}</b>max run</div>`;
+}
+
+function renderChart(s) {
+  const W = 420, H = 150, L = 26, B = 16, N = 30;
+  const per = Array.from({ length: N }, () => ({}));
+  const used = new Set();
+  for (const b of s.perMinute) {
+    if (b.minutesAgo < 0 || b.minutesAgo >= N) continue;
+    per[b.minutesAgo][b.outcome] = (per[b.minutesAgo][b.outcome] || 0) + b.count;
+    used.add(b.outcome);
+  }
+  const max = Math.max(1, ...per.map((m) => Object.values(m).reduce((a, c) => a + c, 0)));
+  const bw = (W - L) / N, ph = H - B - 4;
+  let bars = "";
+  per.forEach((m, k) => {
+    let y = H - B;
+    const x = L + (N - 1 - k) * bw;
+    for (const o of REASONS.concat([...used].filter((u) => !REASONS.includes(u)))) {
+      const n = m[o]; if (!n) continue;
+      const h = (n / max) * ph;
+      y -= h;
+      bars += `<rect x="${x + 1}" y="${y}" width="${Math.max(1, bw - 2)}" height="${h}" fill="${col(o)}"><title>${k} min ago: ${n} ${esc(o)}</title></rect>`;
+    }
+  });
+  $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Finished tasks per minute by outcome">
+    <line class="grid" x1="${L}" x2="${W}" y1="${H - B}" y2="${H - B}"/><line class="grid" x1="${L}" x2="${W}" y1="4" y2="4"/>
+    <text x="0" y="10">${max}</text><text x="0" y="${H - B}">0</text>
+    <text x="${L}" y="${H - 2}">30 min ago</text><text x="${W - 22}" y="${H - 2}">now</text>${bars}</svg>`;
+  $("legend").innerHTML = REASONS.filter((o) => o !== "failed").map((o) => tag(o)).join("");
+}
+
+function renderFeed() {
+  $("feed").innerHTML = events.slice().reverse().map((e) =>
+    `<div class="row"><span class="t">${clock(e.at)}</span><span class="d">${e.outcome ? `<span class="tag" style="--col:${col(e.outcome)}"></span>` : ""}${esc(e.text)}</span></div>`).join("")
+    || '<div class="empty">No events since the board started.</div>';
+}
+
+function connect() {
+  const es = new EventSource("/api/events");
+  es.onopen = () => { $("conn").textContent = "live"; $("dot").className = "dot"; };
+  es.onerror = () => { $("conn").textContent = "connection to the board lost, retrying"; $("dot").className = "dot bad"; };
+  es.addEventListener("history", (m) => { events = JSON.parse(m.data); renderFeed(); });
+  es.addEventListener("event", (m) => { events.push(JSON.parse(m.data)); events = events.slice(-100); renderFeed(); });
+  es.addEventListener("snapshot", (m) => render(JSON.parse(m.data)));
+}
+connect();
+</script>
+</body>
+</html>

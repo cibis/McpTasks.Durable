@@ -1,0 +1,156 @@
+#nullable enable
+McpTasks.Durable.Hosting.Contracts.DurableTasksHostExtensions
+static McpTasks.Durable.Hosting.Contracts.DurableTasksHostExtensions.RunDurableTasksCommandAsync(this Microsoft.Extensions.Hosting.IHost! host, string![]! args, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int?>!
+McpTasks.Durable.Hosting.Contracts.DurableTasksMcpServerBuilderExtensions
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AdmissionMaxWait.get -> System.TimeSpan?
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AdmissionMaxWait.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AdmissionMinClaims.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AdmissionMinClaims.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AdmissionStatisticsInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AdmissionStatisticsInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.AllowedOrigins.get -> System.Collections.Generic.IList<string!>!
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ClaimBatchSize.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ClaimBatchSize.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.CleanerBatchSize.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.CleanerBatchSize.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.CleanerInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.CleanerInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.CleanerTimeBudget.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.CleanerTimeBudget.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ControlStatementTimeout.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ControlStatementTimeout.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.DataStatementTimeout.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.DataStatementTimeout.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.DrainSafetyMargin.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.DrainSafetyMargin.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.DurableTasksOptions() -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.FinalMoveRetryInitialDelay.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.FinalMoveRetryInitialDelay.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.FinalMoveRetryMaxDelay.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.FinalMoveRetryMaxDelay.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.FinishedRetention.get -> System.TimeSpan?
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.FinishedRetention.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.GetRateLimitBurst.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.GetRateLimitBurst.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.GetRateLimitPerSecond.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.GetRateLimitPerSecond.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.HeartbeatIntervalSeconds.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.HeartbeatIntervalSeconds.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.IdleClaimInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.IdleClaimInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.InstanceLabels.get -> System.Collections.Generic.IDictionary<string!, string!>!
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.InstanceLoopInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.InstanceLoopInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.LeaseSeconds.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.LeaseSeconds.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.LongRunPollInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.LongRunPollInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MainPoolMax.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MainPoolMax.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxConcurrentTasks.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxConcurrentTasks.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxInputWait.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxInputWait.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxQueuedPerOwner.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxQueuedPerOwner.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxQueuedTasks.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxQueuedTasks.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxResultBytes.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxResultBytes.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxWaitingTasks.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxWaitingTasks.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MediumRunPollInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MediumRunPollInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.PoolWaitShedThreshold.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.PoolWaitShedThreshold.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.PreStopDelaySeconds.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.PreStopDelaySeconds.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.PreStopEndpoint.get -> string?
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.PreStopEndpoint.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.QueuedPollIntervalMax.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.QueuedPollIntervalMax.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.QueuedPollIntervalMin.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.QueuedPollIntervalMin.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ReaperHeartbeatWindow.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ReaperHeartbeatWindow.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ReaperInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ReaperInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ReaperReconnectGrace.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ReaperReconnectGrace.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.SelfFenceAfterSeconds.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.SelfFenceAfterSeconds.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ShortRunPollInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.ShortRunPollInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.StatusMessageInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.StatusMessageInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.TaskTtl.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.TaskTtl.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.TerminationGracePeriodSeconds.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.TerminationGracePeriodSeconds.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.WaitingPollInterval.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.WaitingPollInterval.set -> void
+McpTasks.Durable.Hosting.Contracts.IMcpTaskOwnerResolver
+McpTasks.Durable.Hosting.Contracts.IMcpTaskOwnerResolver.ResolveOwnerAsync(ModelContextProtocol.Server.MessageContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<McpTasks.Durable.Hosting.Contracts.McpTaskOwner!>
+McpTasks.Durable.Hosting.Contracts.IMcpTaskTerminalCallback
+McpTasks.Durable.Hosting.Contracts.IMcpTaskTerminalCallback.OnTaskEndedAsync(McpTasks.Durable.Hosting.Contracts.TerminalTaskContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.<Clone>$() -> McpTasks.Durable.Hosting.Contracts.McpTaskOwner!
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Deconstruct(out string! Issuer, out string! Subject) -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Equals(McpTasks.Durable.Hosting.Contracts.McpTaskOwner? other) -> bool
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Issuer.get -> string!
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Issuer.init -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.McpTaskOwner(string! Issuer, string! Subject) -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Subject.get -> string!
+McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Subject.init -> void
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.Drained = 3 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.Fenced = 4 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.InputTimeout = 6 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.InstanceDead = 2 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.None = 0 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.ToolError = 1 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalReason.Ttl = 5 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus
+McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus.Cancelled = 2 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus
+McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus.Completed = 0 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus
+McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus.Failed = 1 -> McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.<Clone>$() -> McpTasks.Durable.Hosting.Contracts.TerminalTaskContext!
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.EndedAt.get -> System.DateTimeOffset
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.EndedAt.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Equals(McpTasks.Durable.Hosting.Contracts.TerminalTaskContext? other) -> bool
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.InstanceId.get -> System.Guid
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.InstanceId.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Owner.get -> McpTasks.Durable.Hosting.Contracts.McpTaskOwner!
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Owner.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.QueuedDuration.get -> System.TimeSpan
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.QueuedDuration.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Reason.get -> McpTasks.Durable.Hosting.Contracts.TaskTerminalReason
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Reason.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.RunDuration.get -> System.TimeSpan?
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.RunDuration.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Status.get -> McpTasks.Durable.Hosting.Contracts.TaskTerminalStatus
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Status.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.TaskId.get -> System.Guid
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.TaskId.init -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.TerminalTaskContext() -> void
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.ToolName.get -> string!
+McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.ToolName.init -> void
+override McpTasks.Durable.Hosting.Contracts.McpTaskOwner.Equals(object? obj) -> bool
+override McpTasks.Durable.Hosting.Contracts.McpTaskOwner.GetHashCode() -> int
+override McpTasks.Durable.Hosting.Contracts.McpTaskOwner.ToString() -> string!
+override McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.Equals(object? obj) -> bool
+override McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.GetHashCode() -> int
+override McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.ToString() -> string!
+static McpTasks.Durable.Hosting.Contracts.DurableTasksMcpServerBuilderExtensions.WithDurableTasks(this Microsoft.Extensions.DependencyInjection.IMcpServerBuilder! builder, System.Action<McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IMcpServerBuilder!
+static McpTasks.Durable.Hosting.Contracts.McpTaskOwner.operator !=(McpTasks.Durable.Hosting.Contracts.McpTaskOwner? left, McpTasks.Durable.Hosting.Contracts.McpTaskOwner? right) -> bool
+static McpTasks.Durable.Hosting.Contracts.McpTaskOwner.operator ==(McpTasks.Durable.Hosting.Contracts.McpTaskOwner? left, McpTasks.Durable.Hosting.Contracts.McpTaskOwner? right) -> bool
+static McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.operator !=(McpTasks.Durable.Hosting.Contracts.TerminalTaskContext? left, McpTasks.Durable.Hosting.Contracts.TerminalTaskContext? right) -> bool
+static McpTasks.Durable.Hosting.Contracts.TerminalTaskContext.operator ==(McpTasks.Durable.Hosting.Contracts.TerminalTaskContext? left, McpTasks.Durable.Hosting.Contracts.TerminalTaskContext? right) -> bool
+McpTasks.Durable.Hosting.Contracts.IMcpTaskRequestProtector
+McpTasks.Durable.Hosting.Contracts.IMcpTaskRequestProtector.ProtectAsync(System.ReadOnlyMemory<byte> plain, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<byte[]!>
+McpTasks.Durable.Hosting.Contracts.IMcpTaskRequestProtector.UnprotectAsync(System.ReadOnlyMemory<byte> stored, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<byte[]!>
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.UseDataProtection() -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.OwnerBy(string! claimType) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.OwnerShared(string! name) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!

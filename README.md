@@ -1,0 +1,181 @@
+# McpTasks.Durable
+
+Durable [MCP Tasks](https://modelcontextprotocol.io) for .NET. A queue in your database
+(PostgreSQL or SQL Server) that every instance claims from, crash detection that fails lost
+work quickly and clearly, and cross-instance cancellation — with the database as the only
+dependency.
+
+> **Status: preview in preparation, nothing published.** The core library, both database providers, the
+> conformance suite, the sample servers, the Docker Compose deployments and the Azure tooling (Bicep, scripts,
+> on-demand developer environments, GitHub workflows, release pipeline) are written. The GitHub workflows have
+> not run, and nothing is published to GitHub or NuGet. The project template is not written; Kubernetes is not
+> supported. Open points: [docs/known-issues.md](docs/known-issues.md). The architecture is
+> [v1.4](docs/architecture/README.md).
+
+## Why
+
+The official C# MCP SDK ships an in-memory task store. Behind a load balancer, a task created
+on one instance is invisible to the others, answers and cancels cannot reach the instance that
+runs the tool, and a crashed instance leaves its tasks "working" until their TTL. This library
+(`WithDurableTasks`) implements the SDK's task store as a queue in a shared database and runs each
+task on whichever instance claims it ([DD-9](docs/decisions/DD-9-sdk-task-store.md)).
+
+## Getting started
+
+A durable task is an ordinary MCP tool. The library stores the call in your database, and any server
+instance can claim and run it. The full walk-through, with the call details, is
+[docs/guides/getting-started.md](docs/guides/getting-started.md).
+
+```bash
+dotnet add package McpTasks.Durable --prerelease
+dotnet add package McpTasks.Durable.PostgreSql --prerelease   # or McpTasks.Durable.SqlServer
+```
+
+A tool honours its `CancellationToken`, because cancelling the task cancels it:
+
+```csharp
+[McpServerToolType]
+public class ReportTools
+{
+    [McpServerTool(Name = "build_report")]
+    public async Task<string> BuildReportAsync(int pages, CancellationToken cancellationToken)
+    {
+        for (var i = 1; i <= pages; i++)
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);   // your real work
+        return $"report with {pages} pages";
+    }
+}
+```
+
+```csharp
+using McpTasks.Durable.Hosting.Contracts;
+using McpTasks.Durable.PostgreSql;          // SQL Server: McpTasks.Durable.SqlServer and o.UseSqlServer(...)
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddMcpServer()
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithTools<ReportTools>()
+    .WithDurableTasks(o =>
+    {
+        o.UsePostgreSql(builder.Configuration.GetConnectionString("Tasks")!);
+        // Default owner = token issuer + subject: needs ASP.NET Core authentication (e.g. JWT bearer) on /mcp.
+        // OwnerShared: one owner for all callers, no authentication, everyone sees every task. Trial only.
+        o.OwnerShared("my-team");
+    });
+
+var app = builder.Build();
+// Handles `migrate` (creates the schema) and `prestop` (starts a drain).
+if (await app.RunDurableTasksCommandAsync(args) is { } exitCode) { return exitCode; }
+app.MapMcp("/mcp");
+await app.RunAsync();
+return 0;
+```
+
+```bash
+dotnet run -- migrate     # once, with a login that may create schemas
+dotnet run
+```
+
+A client creates a task with `tools/call` (declaring the tasks extension), then polls `tasks/get` until the
+status is `completed`, `failed` or `cancelled`. See [Client contract](#client-contract-short-version).
+
+This is the trial setup. **Before real users**, replace the owner line with authentication, so that each user
+sees only their own tasks ([authentication guide](docs/guides/authentication.md); `OwnerBy("<claim>")` scopes
+tasks by tenant), and protect the stored requests, which are written as plain JSON until you call
+`o.UseDataProtection()` or register an `IMcpTaskRequestProtector` ([Data Protection
+guide](docs/guides/data-protection.md); [DD-12](docs/decisions/DD-12-optional-request-protection-and-owner-options.md)).
+
+## Try it
+
+Docker Compose starts the sample server with two instances, a migrate job and PostgreSQL or SQL
+Server: see [deploy/compose](deploy/compose/README.md).
+
+```bash
+dotnet build
+powershell -File eng/test-fast.ps1   # about 9 minutes, needs Docker
+```
+
+### Optional: see it work in the MCP Inspector
+
+`eng/inspector-e2e` is an optional end-to-end test that is not part of the build. It starts three
+instances of the sample server and several [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+windows, one per simulated client, and runs long tasks with live progress, cancellation, questions
+sent back to the client, failing tools and oversized results, then checks the results and the server
+logs and removes everything. It runs fully automatically (about 9 minutes, 4 without the failure scenarios) or lets you drive the
+Inspector yourself. An optional mode (`-WithAuth`, needs the .NET 10 SDK) adds a real OAuth login against a local Keycloak with two users. It can also run against the sample server of an on-demand Azure environment (`-Target azure`). Needs Windows, Docker (not for the Azure target), Node.js and Chrome:
+[setup and usage](eng/inspector-e2e/README.md), [the same tests by hand](eng/inspector-e2e/MANUAL-TESTS.md).
+
+```powershell
+cd eng\inspector-e2e
+.\Start-InspectorEnv.ps1 -Mode auto -Sessions 2 -Instances 3
+```
+
+![Two tasks running with live progress, one per Inspector client](docs/images/inspector-e2e-tasks-running.png)
+
+![The server asks the client a question while the task waits](docs/images/inspector-e2e-question-dialog.png)
+
+### Optional: the runtime board
+
+A live local web page showing the instances and the tasks running on each (state, lease, progress
+messages, queue, recent outcomes, events), for PostgreSQL and for SQL Server / Azure SQL. Local only: no
+authentication, read-only database login, bound to `127.0.0.1`. Start it with the Compose profile
+`board-postgres` or `board-sqlserver` ([how](deploy/compose/README.md#runtime-board-optional-ref-014)),
+add `-WithBoard` to the Inspector scripts (all local modes), or use `Start-AzureEnv.ps1 -WithBoard` /
+`eng/azure/Show-AzureBoard.ps1` for an Azure environment, and open <http://127.0.0.1:18090>:
+
+```powershell
+.\Start-InspectorEnv.ps1 -Mode auto -Sessions 2 -Instances 3 -WithBoard
+```
+
+![A burst of 400 tasks: the queue strip fills while every instance runs 50](docs/images/runtime-board-queue.png)
+
+### Optional: tests in Azure
+
+`deploy/azure/` (Bicep), `.github/workflows/` and `eng/azure/` hold everything to run the same two test
+tiers as locally, a fast one and a full one, against Azure SQL Database and Container Apps, with every
+resource created and removed by code and a cost guard of under 1 USD per full run. PostgreSQL is not
+part of the Azure runs, and Microsoft Entra ID is the only identity provider planned there (Keycloak is
+local only). The scripts are used by hand with your own Azure login; the GitHub workflows have not run.
+Developers can create and drop an
+on-demand Azure environment (an Azure SQL database for the SQL Server test suites, or with `-Profile hosting`
+the sample server on Container Apps) with their own `az login`: `.\eng\azure\Start-AzureEnv.ps1 -Name dev1` and
+`.\eng\azure\Stop-AzureEnv.ps1 -Name dev1`. The guide, including what is needed on the Azure side, is
+[deploy/azure/SETUP.md](deploy/azure/SETUP.md).
+
+## Packages
+
+| Package | Contents |
+|---|---|
+| `McpTasks.Durable` | Store, pipeline, admission, queue and claim, lifecycle loops, health checks, telemetry. No database driver. |
+| `McpTasks.Durable.PostgreSql` | PostgreSQL 14+ dialect, schema scripts, migration bundle. |
+| `McpTasks.Durable.SqlServer` | SQL Server 2019+ / Azure SQL dialect, schema scripts, migration bundle. |
+| `McpTasks.Conformance` | xUnit conformance suite for any `IMcpTaskStore`, with Testcontainers fixtures. |
+| `McpTasks.Templates` | `dotnet new mcp-tasks-server`. **Not in 1.0.0-preview.1**: the template content is not written yet; it follows in a later preview. |
+
+## Client contract (short version)
+
+- **Polling is the contract.** Notifications are best effort. Honour the `pollInterval` the
+  server returns.
+- **Refusals are retryable.** When the fleet is full the server returns a retryable error with
+  `retryAfterSeconds`. Retry with exponential backoff and jitter.
+- **Lost work fails, it is not retried.** A task whose instance is lost ends as `failed` with a
+  `terminal_reason` (`instance_dead`, `drained`, `fenced`). Decide yourself whether to resubmit.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `src/` | The four packages of 1.0.0-preview.1 and the template package (not released yet). |
+| `tests/` | Unit, provider and system (chaos + load) tests. Written from specs, not from source. |
+| `samples/`, `deploy/` | Sample servers (plain, authenticated), runtime board, Docker Compose, Azure (Bicep and scripts). |
+| `docs/` | Architecture, decisions, per-module specs, contracts. Start at [docs/README.md](docs/README.md). |
+| `.claude/` | Claude Code configuration: module scopes, hooks, rules, skills. See [docs/working-with-claude.md](docs/working-with-claude.md). |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

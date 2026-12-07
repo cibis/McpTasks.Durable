@@ -1,0 +1,37 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!-- Every project under src/ is a NuGet package. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The first published version is 1.0.0-preview.1; nothing is published before it. Releases pass
+         -p:Version=<tag version> (eng/release); the minimum is enforced in eng/release/ReleaseCommon.ps1. -->
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <VersionSuffix>preview.1</VersionSuffix>
+    <Authors>McpTasks contributors</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>mcp;model-context-protocol;tasks;queue;postgresql;sqlserver</PackageTags>
+    <!-- No URL is written in a file: the release build passes -p:RepositoryUrl=<server>/<repository> and
+         -p:RepositoryCommit=<sha> (.github/workflows/release.yml). Source link itself is built into the
+         .NET SDK. -->
+    <PackageProjectUrl Condition="'$(PackageProjectUrl)' == '' And '$(RepositoryUrl)' != ''">$(RepositoryUrl)</PackageProjectUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- One readme for every package, without relative links (they would not resolve on nuget.org). -->
+    <None Include="$(MSBuildThisFileDirectory)NUGET-README.md" Pack="true" PackagePath="/README.md" Visible="false" />
+    <!-- CLAUDE.md and Contracts/README.md files are for contributors, not for the package. -->
+    <None Remove="**/CLAUDE.md" />
+  </ItemGroup>
+</Project>

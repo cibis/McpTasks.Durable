@@ -1,0 +1,88 @@
+# McpTasks.Durable
+
+Durable [MCP Tasks](https://modelcontextprotocol.io) for .NET. A queue in your database (PostgreSQL or SQL
+Server) that every server instance claims work from, crash detection that fails lost work quickly and
+clearly, and cross-instance cancellation, with the database as the only dependency.
+
+The official C# MCP SDK ships an in-memory task store. Behind a load balancer, a task created on one instance
+is invisible to the others, answers and cancels cannot reach the instance that runs the tool, and a crashed
+instance leaves its tasks "working" until their TTL. `WithDurableTasks` implements the SDK's task store as a
+queue in a shared database and runs each task on whichever instance claims it. A task whose instance is lost
+fails with a clear reason; it is never run a second time.
+
+## Packages
+
+| Package | Use |
+|---|---|
+| `McpTasks.Durable` | The library: store, protocol handling, queue and claim, lifecycle loops, health checks, telemetry. No database driver. |
+| `McpTasks.Durable.PostgreSql` | PostgreSQL 14+ provider. |
+| `McpTasks.Durable.SqlServer` | SQL Server 2019+ and Azure SQL Database provider. |
+| `McpTasks.Conformance` | xUnit suite that checks any task store implementation. |
+A `dotnet new` template package (`McpTasks.Templates`) follows in a later preview.
+
+Install the library and one provider, for example
+`dotnet add package McpTasks.Durable --prerelease` and
+`dotnet add package McpTasks.Durable.PostgreSql --prerelease`.
+
+## Getting started
+
+A durable task is an ordinary MCP tool; any instance can claim and run it. Honour the `CancellationToken`:
+
+```csharp
+[McpServerToolType]
+public class ReportTools
+{
+    [McpServerTool(Name = "build_report")]
+    public async Task<string> BuildReportAsync(int pages, CancellationToken cancellationToken)
+    {
+        for (var i = 1; i <= pages; i++)
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);   // your real work
+        return $"report with {pages} pages";
+    }
+}
+```
+
+```csharp
+using McpTasks.Durable.Hosting.Contracts;
+using McpTasks.Durable.PostgreSql;          // SQL Server: McpTasks.Durable.SqlServer and o.UseSqlServer(...)
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddMcpServer()
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithTools<ReportTools>()
+    .WithDurableTasks(o =>
+    {
+        o.UsePostgreSql(builder.Configuration.GetConnectionString("Tasks")!);
+        // Default owner = token issuer + subject: needs ASP.NET Core authentication (e.g. JWT bearer) on /mcp.
+        // OwnerShared: one owner for all callers, no authentication, everyone sees every task. Trial only.
+        o.OwnerShared("my-team");
+    });
+
+var app = builder.Build();
+// Handles `migrate` (creates the schema) and `prestop` (starts a drain).
+if (await app.RunDurableTasksCommandAsync(args) is { } exitCode) { return exitCode; }
+app.MapMcp("/mcp");
+await app.RunAsync();
+return 0;
+```
+
+Run `dotnet run -- migrate` once with a login that may create schemas, then `dotnet run`. A client creates a
+task with `tools/call` (declaring the tasks extension) and polls `tasks/get` until the status is `completed`,
+`failed` or `cancelled`.
+
+This is the trial setup. Before real users:
+
+- **Owner.** `OwnerShared` lets every caller see and cancel every task. Authenticate callers and remove it, so
+  each user sees only their own tasks (the default owner is the token's issuer and subject), or use
+  `OwnerBy("<claim>")` to scope tasks by tenant. `IMcpTaskOwnerResolver` replaces the rule completely.
+- **Stored requests** (tool name, arguments, owner) are plain JSON until you call `o.UseDataProtection()`, which
+  needs a shared Data Protection key ring and one application name on every instance, or register your own
+  `IMcpTaskRequestProtector`. Results, answers and status messages are never encrypted by the library.
+
+The repository, linked from this package's page, has the sample servers, the Docker Compose deployments, the
+guides (getting started, PostgreSQL, SQL Server, authentication, Data Protection) and the architecture.
+
+## Status
+
+Preview. The API and the database schema can still change before 1.0.

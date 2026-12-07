@@ -1,0 +1,68 @@
+name: pr
+
+# Local fast subset on every pull request (CLD-020): no Azure, no secrets, read-only token.
+# eng/test-fast.ps1 builds first (warnings are errors) and needs Docker, which ubuntu-latest has.
+# Never use pull_request_target here.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  local-fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build and fast test subset
+        shell: pwsh
+        run: ./eng/test-fast.ps1
+
+  script-self-tests:
+    # The self-tests of the Azure and release scripts: no Azure, no network, no nuget.org (CLD-034).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure scripts (Bicep checks run when the Azure CLI is present)
+        shell: pwsh
+        run: ./eng/azure/Test-AzureScripts.ps1
+      - name: Release scripts
+        shell: pwsh
+        run: ./eng/release/Test-ReleaseScripts.ps1
+      - name: Azure guide and documents match the scripts and templates (CLD-053)
+        shell: pwsh
+        run: ./eng/azure/Test-SetupDocs.ps1
+
+  secret-scan:
+    # No credential may reach the repository: scanner of the tracked files plus gitleaks over the whole history.
+    # No Azure, no secret, read-only token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scanner self-test and scan of the repository files
+        shell: pwsh
+        run: |
+          ./eng/Test-NoSecrets.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./eng/Test-NoSecrets.ps1
+      - name: gitleaks over the full history (official image; the tag is a version to verify and keep current)
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.0 detect --source /repo --config /repo/.gitleaks.toml --redact --no-banner

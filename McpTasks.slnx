@@ -1,0 +1,27 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/McpTasks.Durable/McpTasks.Durable.csproj" />
+    <Project Path="src/McpTasks.Durable.PostgreSql/McpTasks.Durable.PostgreSql.csproj" />
+    <Project Path="src/McpTasks.Durable.SqlServer/McpTasks.Durable.SqlServer.csproj" />
+    <Project Path="src/McpTasks.Conformance/McpTasks.Conformance.csproj" />
+    <Project Path="src/McpTasks.Templates/McpTasks.Templates.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/McpTasks.Sample.Server/McpTasks.Sample.Server.csproj" />
+    <Project Path="samples/McpTasks.Sample.Authenticated/McpTasks.Sample.Authenticated.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/McpTasks.Durable.Tests/McpTasks.Durable.Tests.csproj" />
+    <Project Path="tests/McpTasks.Durable.PostgreSql.Tests/McpTasks.Durable.PostgreSql.Tests.csproj" />
+    <Project Path="tests/McpTasks.Durable.SqlServer.Tests/McpTasks.Durable.SqlServer.Tests.csproj" />
+    <Project Path="tests/McpTasks.SystemTests/McpTasks.SystemTests.csproj" />
+    <Project Path="tests/McpTasks.AuthenticatedSample.Tests/McpTasks.AuthenticatedSample.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path=".editorconfig" />
+    <File Path="CLAUDE.md" />
+  </Folder>
+</Solution>

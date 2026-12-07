@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Chaos matrix (Chaos/, scenarios CH-01 to CH-16) and load tests (Load/, LT-L1 to LT-L8)
+       from docs/architecture/13-test-matrix.md. Drives the sample server through Docker Compose
+       (or Azure) over HTTP; references no library project on purpose.
+       The scenarios carry Trait Category=System and are excluded from the default test run
+       (filter-not-trait "Category=System"); the unit tests of the harness (Unit/) carry Category=Unit. -->
+
+  <PropertyGroup>
+    <!-- A filtered run may select no test of this project. Without this, the exit code 8
+         ("no tests ran") of this project fails the run of the whole solution. -->
+    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <!-- Azure target only: reads the run's database with MCPTASKS_SQLSERVER_CONNECTION. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+
+</Project>

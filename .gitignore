@@ -1,0 +1,93 @@
+# Build output
+bin/
+obj/
+artifacts/
+*.nupkg
+*.snupkg
+
+# IDEs
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.user
+*.suo
+
+# Test output
+TestResults/
+coverage/
+*.trx
+
+# Local environment
+.env
+.env.*
+!.env.example
+!.env.sample
+*.local.json
+*.private.*
+
+# CREDENTIALS AND SECRETS: never commit any of these. Where each credential lives instead, how long it
+# lives and how it is rotated: deploy/azure/SETUP.md, section "Credentials". Checked by
+# eng/Test-NoSecrets.ps1 (pre-commit hook in .githooks/, and CI).
+/.secrets/
+secrets/
+secrets.json
+*.secret
+*.secrets
+credentials.json
+*.credentials
+client_secret*.json
+service-account*.json
+# keys and certificates (private material)
+*.pem
+*.key
+*.pfx
+*.p12
+*.p8
+*.pkcs12
+*.snk
+*.jks
+*.keystore
+*.kdbx
+*.ppk
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+# tool credential stores and token caches
+.git-credentials
+.netrc
+_netrc
+.npmrc
+.azure/
+azureProfile.json
+accessTokens.json
+msal_token_cache*
+*.publishsettings
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+# compose overrides and local parameter files that may carry real values
+docker-compose.override.yml
+docker-compose.override.yaml
+compose.override.yml
+compose.override.yaml
+*.local.bicepparam
+*.local.parameters.json
+
+# Local helper scripts (one-off, personal, throwaway); see CLAUDE.md
+/local-scripts/
+
+# Personal plans and notes that are not part of the project
+/docs/tmp/
+
+# Claude Code: personal settings, local memory and session locks stay out of the repo
+.claude/*.lock
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Inspector end-to-end tests (eng/inspector-e2e): installed tools and run output
+/eng/inspector-e2e/node_modules/
+/eng/inspector-e2e/reports/
+/eng/inspector-e2e/.state/

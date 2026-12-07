@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Template package: dotnet new install McpTasks.Templates; dotnet new mcp-tasks-server.
+       Template sources live under content/ and are packed, not compiled. -->
+
+  <PropertyGroup>
+    <!-- Not packable while the template content (REF-001) does not exist: 1.0.0-preview.1 ships
+         without this package. With the content, true makes a root-level pack and the release
+         include it. -->
+    <IsPackable>false</IsPackable>
+    <PackageId>McpTasks.Templates</PackageId>
+    <PackageType>Template</PackageType>
+    <Description>dotnet new templates for MCP servers that use McpTasks.Durable.</Description>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <ContentTargetFolders></ContentTargetFolders>
+    <IncludeSymbols>false</IncludeSymbols>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**" PackagePath="content\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Remove="**\*" />
+  </ItemGroup>
+
+</Project>

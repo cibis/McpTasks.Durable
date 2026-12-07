@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shipped test suite. Written black-box from docs/specs and public contracts only.
+       Depends on the core package's public API, never on its internals. -->
+
+  <PropertyGroup>
+    <PackageId>McpTasks.Conformance</PackageId>
+    <Description>xUnit conformance suite for any MCP IMcpTaskStore, including cross-instance tests and Testcontainers fixtures for PostgreSQL and SQL Server.</Description>
+    <RootNamespace>McpTasks.Conformance</RootNamespace>
+    <IsTestProject>false</IsTestProject>
+    <!-- As under tests/: test code runs on the context xUnit gives it. -->
+    <NoWarn>$(NoWarn);CA2007</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\McpTasks.Durable\McpTasks.Durable.csproj" />
+    <PackageReference Include="xunit.v3.extensibility.core" />
+    <PackageReference Include="xunit.v3.assert" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.MsSql" />
+    <!-- The driver only: the external database mode of the SQL Server fixture (CNF-011). -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Public API baseline: the fixture API and the test classes with their tests. -->
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+</Project>

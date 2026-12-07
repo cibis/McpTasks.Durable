@@ -1,0 +1,11 @@
+# The build context is the repository root. Only what the Dockerfile copies is sent.
+*
+!global.json
+!Directory.Build.props
+!Directory.Packages.props
+!.editorconfig
+!README.md
+!src
+!samples
+**/bin
+**/obj

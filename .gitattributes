@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.sh  text eol=lf
+*.mjs text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.pdf binary
+*.png binary
+.githooks/* text eol=lf
+.gitleaks.toml text eol=lf

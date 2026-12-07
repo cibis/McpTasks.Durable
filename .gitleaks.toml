@@ -1,0 +1,21 @@
+# gitleaks configuration (used by CI on the full history). Complements eng/Test-NoSecrets.ps1.
+title = "McpTasks gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Throwaway development defaults and test fixtures, same as .secretscan-allow"
+regexes = [
+  '''board-dev-password''',
+  '''owner-dev-password''',
+  '''app-dev-password''',
+  '''app-password''',
+  '''Kc-Admin-Throwaway-1''',
+  '''Alice-Throwaway-1''',
+  '''Bob-Throwaway-1''',
+  '''Ext-passw0rd!''',
+  '''Test-passw0rd!''',
+  '''hunter2''',
+  '''Hunter2-secret!''',
+]

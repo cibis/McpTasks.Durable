@@ -1,0 +1,192 @@
+// One CI run (CLD-001): creates the run's resource group, the SQL server and, in stage 2, the Key Vault that
+// wraps the Data Protection key ring (CLD-040) and the hosting. For a developer environment without an external
+// image it also creates the run's container registry (CLD-056, deployRegistry).
+// Everything lives in the group, so deleting the group removes everything (eng/azure/Invoke-AzureDown.ps1).
+//   az deployment sub create -l <location> -f main.bicep -p @main.parameters.json
+// Databases are NOT created here: each test phase deploys modules/sql-databases.bicep and deletes it after.
+
+targetScope = 'subscription'
+
+@description('Run ID: 1 to 24 characters of a-z, 0-9 and -, starting with a letter or digit (the scripts check the pattern).')
+@minLength(1)
+@maxLength(24)
+param runId string
+
+param location string
+
+@description('Who or what started the run (tag). Not a secret.')
+param owner string
+
+@description('Who the environment is for: the CI runs (default) or an on-demand developer environment (CLD-045). Tag purpose.')
+@allowed([
+  'mcptasks-ci'
+  'mcptasks-dev'
+])
+param purpose string = 'mcptasks-ci'
+
+@description('Extra tags (the developer environment: env-name, created, env-profile, env-databases, env-sku). Never overrides the four standard tags.')
+param extraTags object = {}
+
+@description('Hours until the sweeper may delete the group (tag expires). The CI scripts allow 1 to 6, the developer scripts 1 to 168 (CLD-045).')
+@minValue(1)
+@maxValue(168)
+param expiresHours int = 3
+
+@description('Fallback base time of the expires tag, used only when expiresAt is empty (the CI default). utcNow() is allowed only as a parameter default and must feed nothing but the tags: the Key Vault key and other non-updatable resources never use it.')
+param baseTime string = utcNow()
+
+@description('Fixed value of the tag expires (yyyy-MM-ddTHH:mm:ssZ). The developer scripts compute it once per environment and pass the same value to every deployment of it, so that a repeated deployment writes identical tags. Empty = baseTime plus expiresHours.')
+param expiresAt string = ''
+
+param sqlAdminLogin string = 'mcptasksadmin'
+
+@secure()
+param sqlAdminPassword string
+
+@description('Public IPv4 of the deploying runner (firewall rule). Other jobs add their own.')
+param runnerIp string = ''
+
+param allowAzureServices bool = false
+
+@description('Stage 2: deploy the Container Apps hosting.')
+param deployHosting bool = false
+
+@description('Stage 2: sample server image (GHCR for the CI runs, or the run\'s own registry when deployRegistry is true).')
+param image string = ''
+
+@description('Developer environment (CLD-056): create the run\'s Azure Container Registry (Basic, admin user and anonymous pull off) together with the SQL server, so that the image can be built before the app. Keep it true in the later hosting deployments of the same run. The CI runs leave it false.')
+param deployRegistry bool = false
+
+@description('Registry name (5 to 50 lowercase letters and digits, globally unique); the scripts derive it from the run ID (Get-RegistryName). Required when deployRegistry is true.')
+param registryName string = ''
+
+@description('Stage 2: client ranges allowed to reach the sample server. Required when deployHosting is true.')
+param allowedIpRanges array = []
+
+@secure()
+param appConnectionString string = ''
+
+@secure()
+param migrateConnectionString string = ''
+
+param enableQueueScaling bool = false
+
+@secure()
+param scalerConnectionString string = ''
+
+param terminationGracePeriodSeconds int = 330
+
+@description('Stage 2: false deploys only the environment and the migrate job (run migrate, then deploy again with true).')
+param deployApp bool = true
+
+@description('Stage 2: Key Vault name (3 to 24 characters, globally unique). The scripts derive it from the run ID (Get-RunNames) so that teardown can find a soft-deleted vault. Required when deployHosting is true.')
+param keyVaultName string = ''
+
+@description('Stage 2: name of the RSA key that wraps the Data Protection key ring.')
+param keyName string = 'dataprotection'
+
+var tags = union(extraTags, {
+  purpose: purpose
+  'run-id': runId
+  expires: empty(expiresAt) ? dateTimeAdd(baseTime, 'PT${expiresHours}H', 'yyyy-MM-ddTHH:mm:ssZ') : expiresAt
+  owner: owner
+})
+
+resource group 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+  name: 'rg-mcptasks-${runId}'
+  location: location
+  tags: tags
+}
+
+module sqlServer 'modules/sql-server.bicep' = {
+  scope: group
+  name: 'sql-server'
+  params: {
+    serverName: 'sql-mcptasks-${runId}'
+    location: location
+    tags: tags
+    adminLogin: sqlAdminLogin
+    adminPassword: sqlAdminPassword
+    runnerIp: runnerIp
+    allowAzureServices: allowAzureServices
+  }
+}
+
+// The registry is created with the server (first deployment), before the hosting, so `az acr build` can fill it.
+module registry 'modules/container-registry.bicep' = if (deployRegistry) {
+  scope: group
+  name: 'container-registry'
+  params: {
+    location: location
+    tags: tags
+    registryName: registryName
+  }
+}
+
+// The vault, its key and the identity exist before the first replica starts (CLD-040). The role assignment is
+// inside the module, so the hosting module (which uses its outputs) starts after it.
+module keyVault 'modules/key-vault.bicep' = if (deployHosting) {
+  scope: group
+  name: 'key-vault'
+  params: {
+    location: location
+    tags: tags
+    vaultName: keyVaultName
+    keyName: keyName
+  }
+}
+
+// AcrPull for the identity, before the app and the job are created with it (CLD-056).
+module registryPull 'modules/registry-pull.bicep' = if (deployHosting && deployRegistry) {
+  scope: group
+  name: 'registry-pull'
+  params: {
+    registryName: registryName
+    principalId: keyVault.?outputs.identityPrincipalId ?? ''
+  }
+  dependsOn: [
+    registry
+  ]
+}
+
+module hosting 'modules/container-apps.bicep' = if (deployHosting) {
+  scope: group
+  name: 'hosting'
+  dependsOn: [
+    registryPull
+  ]
+  params: {
+    registryServer: registry.?outputs.loginServer ?? ''
+    location: location
+    tags: tags
+    identityResourceId: keyVault.?outputs.identityResourceId ?? ''
+    identityClientId: keyVault.?outputs.identityClientId ?? ''
+    keyVaultKeyId: keyVault.?outputs.keyUri ?? ''
+    image: image
+    allowedIpRanges: allowedIpRanges
+    appConnectionString: appConnectionString
+    migrateConnectionString: migrateConnectionString
+    enableQueueScaling: enableQueueScaling
+    scalerConnectionString: scalerConnectionString
+    terminationGracePeriodSeconds: terminationGracePeriodSeconds
+    deployApp: deployApp
+  }
+}
+
+output resourceGroupName string = group.name
+output sqlServerName string = sqlServer.outputs.serverName
+output sqlServerFqdn string = sqlServer.outputs.serverFqdn
+output sqlAdminLogin string = sqlAdminLogin
+// The password is passed to the other jobs of the same run through the deployment record, not through
+// GitHub: it is valid only while the run's server exists (deleted at the end), and the record is readable
+// only to principals that can read deployments of the subscription. See SETUP.md, Security.
+#disable-next-line outputs-should-not-contain-secrets
+output sqlAdminPassword string = sqlAdminPassword
+output appBaseUrl string = hosting.?outputs.appBaseUrl ?? ''
+output appName string = hosting.?outputs.appName ?? ''
+output migrateJobName string = hosting.?outputs.migrateJobName ?? ''
+output registryName string = registry.?outputs.registryName ?? ''
+output registryLoginServer string = registry.?outputs.loginServer ?? ''
+output keyVaultName string = keyVault.?outputs.vaultName ?? ''
+output keyVaultKeyUri string = keyVault.?outputs.keyUri ?? ''
+output appIdentityClientId string = keyVault.?outputs.identityClientId ?? ''

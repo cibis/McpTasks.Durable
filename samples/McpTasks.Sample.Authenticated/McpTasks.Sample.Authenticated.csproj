@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The authenticated sample (REF-015): a server that verifies bearer tokens. Not a package. -->
+
+  <PropertyGroup>
+    <AssemblyName>mcp-server-authenticated</AssemblyName>
+    <RootNamespace>McpTasks.Sample.Authenticated</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\McpTasks.Durable.PostgreSql\McpTasks.Durable.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\McpTasks.Durable.SqlServer\McpTasks.Durable.SqlServer.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- REF-026: optional protection of the key ring with Azure Key Vault. -->
+    <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" />
+    <PackageReference Include="Azure.Identity" />
+  </ItemGroup>
+
+</Project>

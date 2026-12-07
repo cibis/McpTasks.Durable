@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Black-box tests of samples/McpTasks.Sample.Authenticated (REF-015 to REF-028) over HTTP.
+       The sample runs as a child process from its build output; a local issuer in this process
+       serves discovery and keys and signs real JWTs; one PostgreSQL container (Docker required).
+       Every test carries Trait Category=AuthSample (not System). -->
+
+  <ItemGroup>
+    <!-- Kestrel for the local issuer. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Builds the sample so that its output exists; no assembly of it is referenced. The tests
+         find the dll in the sibling folder of the shared artifacts layout (SampleLocation). -->
+    <ProjectReference Include="..\..\samples\McpTasks.Sample.Authenticated\McpTasks.Sample.Authenticated.csproj"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
+    <!-- The C# SDK client with its OAuth support and the tasks extension: the real MCP client of the
+         Keycloak login tests (Realm=Keycloak). Versions come from Directory.Packages.props. -->
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="ModelContextProtocol.Extensions.Tasks" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,136 @@
+# Creates the run's resource group, SQL server and (stage 2) hosting from deploy/azure/main.bicep (CLD-012).
+#
+#   powershell -File eng/azure/Invoke-AzureUp.ps1 -RunId <id> -Location <region> -Owner <who> [-DryRun]
+#
+# Stage 2, after the server exists and a database was created with New-RunDatabase.ps1:
+#   ... -DeployHosting -SkipApp  -Image <ghcr image> -AllowedIpRanges <ip> -Database system   # environment + migrate job
+#   (run Invoke-AzureMigrate.ps1)
+#   ... -DeployHosting           -Image <ghcr image> -AllowedIpRanges <ip> -Database system   # adds the sample server
+#
+# The SQL administrator password comes from the environment variable MCPTASKS_SQL_ADMIN_PASSWORD, or is
+# generated (32 characters) on the first deployment, or read back from this run's deployment record when
+# -DeployHosting is given (the server keeps one password). It is masked in GitHub logs, handed to az
+# through a temporary parameter file that is deleted afterwards, and kept only in the deployment record
+# of this run (SETUP.md, Security). Requires `az login` (the workflow does it by OIDC).
+# The hosting deployment also creates the run's Key Vault, its key and the managed identity of the app and
+# the job (modules/key-vault.bicep); needs the right to write role assignments (the CI role has it with a
+# condition, CLD-044; for a developer see SETUP.md section 20.2).
+# In the hosting deployment the app and the migrate job use the admin login of the ephemeral test
+# database; these scripts do not set up a separate application login.
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$RunId,
+    [Parameter(Mandatory)][string]$Location,
+    [Parameter(Mandatory)][string]$Owner,
+    [int]$ExpiresHours = 3,
+    [string]$RunnerIp = '',
+    [switch]$AllowAzureServices,
+    [switch]$DeployHosting,
+    [switch]$SkipApp,
+    [string]$Image = '',
+    # The developer environment without an external image (CLD-056): also create the run's Azure Container Registry
+    # (name from Get-RegistryName) in this deployment, and with -DeployHosting the AcrPull role of the identity and
+    # the registry settings of the app and the job. Pass it in every deployment of the run. The CI never does.
+    [switch]$CreateRegistry,
+    [string[]]$AllowedIpRanges = @(),
+    [string]$Database = '',
+    [switch]$EnableQueueScaling,
+    [ValidateRange(60, 600)][int]$TerminationGracePeriodSeconds = 330,
+    # The on-demand developer environment (Start-AzureEnv.ps1, CLD-045) passes mcptasks-dev, its extra tags and
+    # up to 168 hours. The defaults are the CI behaviour and stay unchanged.
+    [ValidateSet('mcptasks-ci', 'mcptasks-dev')][string]$Purpose = 'mcptasks-ci',
+    [hashtable]$ExtraTags = @{},
+    # Fixed value of the tag expires (yyyy-MM-ddTHH:mm:ssZ). Start-AzureEnv.ps1 computes it once and passes the same
+    # value to every deployment of an environment, so that a repeated deployment writes identical tags. Empty (the CI
+    # default) = the template computes it from the deployment time.
+    [ValidatePattern('^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)?$')][string]$ExpiresAt = '',
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Continue'
+. "$PSScriptRoot/AzureCommon.ps1"
+
+$repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$names = Get-RunNames $RunId
+$maxHours = if ($Purpose -eq 'mcptasks-dev') { 168 } else { 6 }
+if ($ExpiresHours -lt 1 -or $ExpiresHours -gt $maxHours) { throw "ExpiresHours must be 1 to $maxHours." }
+if ($DeployHosting) {
+    if (-not $Image) { throw 'DeployHosting needs -Image.' }
+    if ($AllowedIpRanges.Count -lt 1) { throw 'DeployHosting needs -AllowedIpRanges: the sample server has no authentication.' }
+    if ($Database -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$') { throw 'DeployHosting needs -Database (an existing database of this run).' }
+}
+
+$template = Join-Path $repoRoot 'deploy/azure/main.bicep'
+if ($DryRun) {
+    Write-Host "[dry-run] resource group $($names.ResourceGroup), deployment $($names.Deployment)"
+    if ($CreateRegistry) {
+        Write-Host "[dry-run] container registry $($names.Registry) (Basic, admin user disabled, no anonymous pull)$(if ($DeployHosting) { '; role AcrPull for the managed identity; the app and the migrate job pull with that identity' })"
+    }
+    Write-Host "[dry-run] parameter expiresAt = '$ExpiresAt'$(if (-not $ExpiresAt) { ' (empty: the template computes expires from the deployment time)' })"
+    Invoke-Az -DryRun -Arguments @('deployment', 'sub', 'create', '--name', $names.Deployment,
+        '--location', $Location, '--template-file', $template, '--parameters', '@<temporary parameter file>')
+    return
+}
+
+$password = $env:MCPTASKS_SQL_ADMIN_PASSWORD
+$appConn = ''
+$migrateConn = ''
+if ($DeployHosting) {
+    $o = Get-RunDeploymentOutputs $RunId
+    if (-not $password) { $password = $o.sqlAdminPassword.value }
+    Write-Mask $password
+    $conn = "Server=tcp:$($o.sqlServerFqdn.value),1433;Initial Catalog=$Database;User ID=$($o.sqlAdminLogin.value);Password=$password;Encrypt=True;TrustServerCertificate=False;Connection Timeout=60;"
+    Write-Mask $conn
+    $appConn = $conn
+    $migrateConn = $conn
+}
+if (-not $password) { $password = New-SqlAdminPassword }
+Write-Mask $password
+
+$parameters = [ordered]@{
+    runId                   = @{ value = $RunId }
+    location                = @{ value = $Location }
+    owner                   = @{ value = $Owner }
+    purpose                 = @{ value = $Purpose }
+    extraTags               = @{ value = $ExtraTags }
+    expiresHours           = @{ value = $ExpiresHours }
+    expiresAt              = @{ value = $ExpiresAt }
+    sqlAdminPassword        = @{ value = $password }
+    runnerIp                = @{ value = $RunnerIp }
+    allowAzureServices      = @{ value = [bool]$AllowAzureServices }
+    deployHosting           = @{ value = [bool]$DeployHosting }
+    deployApp               = @{ value = (-not $SkipApp) }
+    image                   = @{ value = $Image }
+    deployRegistry          = @{ value = [bool]$CreateRegistry }
+    registryName            = @{ value = $(if ($CreateRegistry) { $names.Registry } else { '' }) }
+    allowedIpRanges         = @{ value = @($AllowedIpRanges) }
+    appConnectionString     = @{ value = $appConn }
+    migrateConnectionString = @{ value = $migrateConn }
+    enableQueueScaling      = @{ value = [bool]$EnableQueueScaling }
+    # The scaler uses the same login as the app: acceptable only for an ephemeral trial database. These
+    # scripts do not create a read-only scaler login.
+    scalerConnectionString  = @{ value = $(if ($EnableQueueScaling) { $appConn } else { '' }) }
+    terminationGracePeriodSeconds = @{ value = $TerminationGracePeriodSeconds }
+    # Stage 2 creates a Key Vault named from the run ID (so teardown can find it soft-deleted, CLD-043).
+    keyVaultName            = @{ value = $names.KeyVault }
+}
+$doc = [ordered]@{
+    '$schema'      = 'https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentParameters.json#'
+    contentVersion = '1.0.0.0'
+    parameters     = $parameters
+}
+
+$file = Join-Path ([IO.Path]::GetTempPath()) ("mcptasks-up-" + [guid]::NewGuid().ToString('N') + '.json')
+try {
+    ($doc | ConvertTo-Json -Depth 8) | Set-Content -Path $file -Encoding ascii
+    # A hosting deployment repeats the run's deployment name with other parameters. Without -ExpiresAt the template
+    # uses the time of each deployment, so the expires tag moves forward (tags are updatable; the Key Vault key has none).
+    Invoke-Az -Arguments @('deployment', 'sub', 'create', '--name', $names.Deployment,
+        '--location', $Location, '--template-file', $template, '--parameters', "@$file",
+        '--output', 'none')
+}
+finally {
+    if (Test-Path $file) { Remove-Item -Force $file }
+}
+Write-Host "Deployed $($names.ResourceGroup). SQL server: $($names.SqlServer)"

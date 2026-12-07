@@ -1,0 +1,417 @@
+# Local reference deployment and the system under test of tests/McpTasks.SystemTests (REF-003).
+#
+#   docker compose -f deploy/compose/compose.yaml --profile postgres up --build --wait
+#   docker compose -f deploy/compose/compose.yaml --profile postgres down --volumes
+#
+# or --profile sqlserver, whose services carry the suffix -sqlserver (toxiproxy serves both).
+# Use one profile at a time: both publish the apps on the same host ports.
+#
+# Optional runtime board (REF-014), read-only, http://127.0.0.1:18090:
+#   docker compose -f deploy/compose/compose.yaml --profile postgres --profile board-postgres up --build --wait
+#   docker compose -f deploy/compose/compose.yaml --profile sqlserver --profile board-sqlserver up --build --wait
+#
+# For local use and tests only: development passwords, no verified TLS, and the caller names itself.
+# README.md in this folder describes the services, ports and settings.
+
+name: ${MCPTASKS_PROJECT:-mcptasks}
+
+# Settings shared by the migrate job and the apps. Extra Tasks__* settings come from the optional
+# env file, which both read: migrate applies Tasks__DataStatementTimeout to the database role.
+x-server: &server
+  image: ${MCPTASKS_SERVER_IMAGE:-mcptasks-sample-server:local}
+  env_file:
+    - path: ${MCPTASKS_APP_ENV_FILE:-./app.env}
+      required: false
+
+x-app: &app
+  image: ${MCPTASKS_SERVER_IMAGE:-mcptasks-sample-server:local}
+  env_file:
+    - path: ${MCPTASKS_APP_ENV_FILE:-./app.env}
+      required: false
+  profiles: [postgres]
+  # Runs prestop while the server is still serving, before the server gets SIGTERM.
+  entrypoint: ["/bin/sh", "/compose/prestop-entrypoint.sh"]
+  volumes:
+    - ./prestop-entrypoint.sh:/compose/prestop-entrypoint.sh:ro
+  stop_grace_period: ${MCPTASKS_GRACE_SECONDS:-45}s
+  # A stopped or killed instance stays stopped: the tests decide when it comes back.
+  restart: "no"
+  healthcheck:
+    test:
+      - CMD
+      - bash
+      - -c
+      - 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; head -n 1 <&3 | grep -q " 200 "'
+    interval: 5s
+    timeout: 3s
+    retries: 3
+    start_period: 30s
+    start_interval: 1s
+
+# "Gss Encryption Mode=Disable" in the connection strings: the server image has no Kerberos library,
+# and the driver would print an error at start when it tries it.
+x-app-environment: &app-environment
+  Tasks__Provider: postgresql
+  # The grace period the library drains within and the stop timeout of the container: one value.
+  Tasks__TerminationGracePeriodSeconds: ${MCPTASKS_GRACE_SECONDS:-45}
+  Sample__TrustOwnerHeader: "true"
+  Sample__ExposeMetrics: "true"
+
+# The runtime board: built from the repository like the sample server, bound to 127.0.0.1 on the host.
+x-board: &board
+  image: ${MCPTASKS_BOARD_IMAGE:-mcptasks-runtime-board:local}
+  build:
+    context: ../..
+    dockerfile: samples/McpTasks.RuntimeBoard/Dockerfile
+  ports:
+    - "127.0.0.1:${MCPTASKS_BOARD_PORT:-18090}:8090"
+  restart: "no"
+  healthcheck:
+    test:
+      - CMD
+      - bash
+      - -c
+      - 'exec 3<>/dev/tcp/127.0.0.1/8090; printf "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; head -n 1 <&3 | grep -q " 200 "'
+    interval: 5s
+    timeout: 3s
+    retries: 3
+    start_period: 20s
+    start_interval: 1s
+
+x-board-environment: &board-environment
+  MCPTASKS_BOARD_BIND: 0.0.0.0
+  MCPTASKS_BOARD_PORT: "8090"
+
+x-sqlserver-app-environment: &sqlserver-app-environment
+  <<: *app-environment
+  Tasks__Provider: sqlserver
+
+services:
+  db:
+    image: ${MCPTASKS_POSTGRES_IMAGE:-postgres:17}
+    profiles: [postgres]
+    # 23 connections per instance (MainPoolMax 20 + 3), room for the extra instances.
+    command: ["postgres", "-c", "max_connections=${MCPTASKS_DB_MAX_CONNECTIONS:-300}"]
+    environment:
+      # The schema owner. A superuser here, so that db.oldest_xact_age covers every session.
+      POSTGRES_USER: mcptasks_owner
+      POSTGRES_PASSWORD: ${MCPTASKS_OWNER_PASSWORD:-owner-dev-password}
+      POSTGRES_DB: mcptasks
+      MCPTASKS_APP_PASSWORD: ${MCPTASKS_APP_PASSWORD:-app-dev-password}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-mcptasks-app-role.sql:ro
+    ports:
+      - "127.0.0.1:${MCPTASKS_DB_PORT:-15432}:5432"
+    # 0 is no limit. A limit makes it easier to saturate the database in load tests.
+    cpus: ${MCPTASKS_DB_CPUS:-0}
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on the local socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mcptasks_owner", "-d", "mcptasks"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  migrate:
+    <<: *server
+    profiles: [postgres]
+    build:
+      context: ../..
+      dockerfile: samples/McpTasks.Sample.Server/Dockerfile
+    command: ["migrate"]
+    environment:
+      Tasks__Provider: postgresql
+      # The login that may create the schema. The apps never get it.
+      ConnectionStrings__Tasks: Host=db;Port=5432;Database=mcptasks;Username=mcptasks_owner;Password=${MCPTASKS_OWNER_PASSWORD:-owner-dev-password};Gss Encryption Mode=Disable
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Between app1 and the database, so that a test can cut app1 off from the database only.
+  # One proxy per database in toxiproxy.json; only the one of the active profile has an upstream.
+  toxiproxy:
+    image: ${MCPTASKS_TOXIPROXY_IMAGE:-ghcr.io/shopify/toxiproxy:2.12.0}
+    profiles: [postgres, sqlserver]
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:${MCPTASKS_TOXIPROXY_PORT:-18474}:8474"
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+    # "required: false": the database of the other profile does not exist in this run.
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+      db-sqlserver:
+        condition: service_healthy
+        required: false
+
+  app1:
+    <<: *app
+    environment:
+      <<: *app-environment
+      ConnectionStrings__Tasks: Host=toxiproxy;Port=5432;Database=mcptasks;Username=mcptasks_app;Password=${MCPTASKS_APP_PASSWORD:-app-dev-password};Gss Encryption Mode=Disable
+      Sample__InstanceName: app1
+    ports:
+      - "127.0.0.1:${MCPTASKS_APP1_PORT:-18081}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_healthy
+
+  app2:
+    <<: *app
+    environment:
+      <<: *app-environment
+      ConnectionStrings__Tasks: Host=db;Port=5432;Database=mcptasks;Username=mcptasks_app;Password=${MCPTASKS_APP_PASSWORD:-app-dev-password};Gss Encryption Mode=Disable
+      Sample__InstanceName: app2
+    ports:
+      - "127.0.0.1:${MCPTASKS_APP2_PORT:-18082}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # More instances claiming from the same queue; none unless asked for:
+  #   docker compose ... up --wait --scale app-extra=3
+  # Each has a random host port and takes its container's host name as instance name.
+  app-extra:
+    <<: *app
+    environment:
+      <<: *app-environment
+      ConnectionStrings__Tasks: Host=db;Port=5432;Database=mcptasks;Username=mcptasks_app;Password=${MCPTASKS_APP_PASSWORD:-app-dev-password};Gss Encryption Mode=Disable
+    ports:
+      - "127.0.0.1::8080"
+    deploy:
+      replicas: 0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # ---- Profile sqlserver: the same topology on SQL Server. ----
+
+  db-sqlserver:
+    image: ${MCPTASKS_SQLSERVER_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+    profiles: [sqlserver]
+    # Without the image's start script: as process 1 it does not pass SIGTERM on, so that every
+    # "stop" would end in SIGKILL after the grace period instead of a shutdown.
+    entrypoint: ["/opt/mssql/bin/sqlservr"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MCPTASKS_SQLSERVER_SA_PASSWORD:-Sa-dev-password1}
+      # Read by sqlcmd, so that "exec db-sqlserver sqlcmd -U sa" needs no password argument.
+      SQLCMDPASSWORD: ${MCPTASKS_SQLSERVER_SA_PASSWORD:-Sa-dev-password1}
+      MSSQL_MEMORY_LIMIT_MB: ${MCPTASKS_SQLSERVER_MEMORY_MB:-2048}
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+      - ./sqlserver-load.sh:/compose/sqlserver-load.sh:ro
+    ports:
+      - "127.0.0.1:${MCPTASKS_DB_PORT:-11433}:1433"
+    # 0 is no limit. A limit makes it easier to saturate the database in load tests.
+    cpus: ${MCPTASKS_DB_CPUS:-0}
+    stop_grace_period: 30s
+    healthcheck:
+      # Healthy when every database is online and open. After a start the server accepts logins
+      # while a database is still listed as online but cannot be used, with no collation and its
+      # options reading as off.
+      test:
+        - CMD
+        - /opt/mssql-tools18/bin/sqlcmd
+        - -C
+        - -S
+        - localhost
+        - -U
+        - sa
+        - -b
+        - -l
+        - "2"
+        - -Q
+        - "IF EXISTS (SELECT 1 FROM sys.databases WHERE state <> 0 OR collation_name IS NULL) THROW 50000, 'not ready', 1;"
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 90s
+      start_interval: 1s
+
+  # SQL Server has no start-up scripts: this job creates the database and the logins, then exits.
+  init-sqlserver:
+    image: ${MCPTASKS_SQLSERVER_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+    profiles: [sqlserver]
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd"]
+    command: ["-C", "-S", "db-sqlserver", "-U", "sa", "-b", "-i", "/compose/sqlserver-init.sql"]
+    environment:
+      SQLCMDPASSWORD: ${MCPTASKS_SQLSERVER_SA_PASSWORD:-Sa-dev-password1}
+      MCPTASKS_OWNER_PASSWORD: ${MCPTASKS_OWNER_PASSWORD:-Owner-dev-password1}
+      MCPTASKS_APP_PASSWORD: ${MCPTASKS_APP_PASSWORD:-App-dev-password1}
+    volumes:
+      - ./sqlserver-init.sql:/compose/sqlserver-init.sql:ro
+    restart: "no"
+    depends_on:
+      db-sqlserver:
+        condition: service_healthy
+
+  migrate-sqlserver:
+    <<: *server
+    profiles: [sqlserver]
+    build:
+      context: ../..
+      dockerfile: samples/McpTasks.Sample.Server/Dockerfile
+    command: ["migrate"]
+    environment:
+      Tasks__Provider: sqlserver
+      # The login that may create the schema. The apps never get it.
+      ConnectionStrings__Tasks: Server=db-sqlserver,1433;Database=mcptasks;User Id=mcptasks_owner;Password=${MCPTASKS_OWNER_PASSWORD:-Owner-dev-password1};TrustServerCertificate=True;Application Name=migrate
+    restart: "no"
+    depends_on:
+      init-sqlserver:
+        condition: service_completed_successfully
+
+  # The Application Name tells the sessions of the instances apart in the database.
+  app1-sqlserver:
+    <<: *app
+    profiles: [sqlserver]
+    environment:
+      <<: *sqlserver-app-environment
+      ConnectionStrings__Tasks: Server=toxiproxy,1433;Database=mcptasks;User Id=mcptasks_server;Password=${MCPTASKS_APP_PASSWORD:-App-dev-password1};TrustServerCertificate=True;Application Name=app1
+      Sample__InstanceName: app1
+    ports:
+      - "127.0.0.1:${MCPTASKS_APP1_PORT:-18081}:8080"
+    depends_on:
+      migrate-sqlserver:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_healthy
+
+  app2-sqlserver:
+    <<: *app
+    profiles: [sqlserver]
+    environment:
+      <<: *sqlserver-app-environment
+      ConnectionStrings__Tasks: Server=db-sqlserver,1433;Database=mcptasks;User Id=mcptasks_server;Password=${MCPTASKS_APP_PASSWORD:-App-dev-password1};TrustServerCertificate=True;Application Name=app2
+      Sample__InstanceName: app2
+    ports:
+      - "127.0.0.1:${MCPTASKS_APP2_PORT:-18082}:8080"
+    depends_on:
+      migrate-sqlserver:
+        condition: service_completed_successfully
+
+  app-extra-sqlserver:
+    <<: *app
+    profiles: [sqlserver]
+    environment:
+      <<: *sqlserver-app-environment
+      ConnectionStrings__Tasks: Server=db-sqlserver,1433;Database=mcptasks;User Id=mcptasks_server;Password=${MCPTASKS_APP_PASSWORD:-App-dev-password1};TrustServerCertificate=True;Application Name=app-extra
+    ports:
+      - "127.0.0.1::8080"
+    deploy:
+      replicas: 0
+    depends_on:
+      migrate-sqlserver:
+        condition: service_completed_successfully
+
+  # ---- The runtime board (REF-014): optional, read-only, local only; this one for PostgreSQL. ----
+  # Not started by --profile postgres alone. Compose starts a service when ANY of its profiles is
+  # active, so the board has its own profile:  --profile postgres --profile board-postgres
+
+  board-init:
+    image: ${MCPTASKS_POSTGRES_IMAGE:-postgres:17}
+    profiles: [board-postgres]
+    # Creates the read-only login mcptasks_board, then exits.
+    entrypoint: ["psql", "-h", "db", "-U", "mcptasks_owner", "-d", "mcptasks", "-f", "/compose/board-postgres-init.sql"]
+    environment:
+      PGPASSWORD: ${MCPTASKS_OWNER_PASSWORD:-owner-dev-password}
+      MCPTASKS_BOARD_PASSWORD: ${MCPTASKS_BOARD_PASSWORD:-board-dev-password}
+    volumes:
+      - ./board-postgres-init.sql:/compose/board-postgres-init.sql:ro
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  board:
+    <<: *board
+    profiles: [board-postgres]
+    environment:
+      <<: *board-environment
+      MCPTASKS_BOARD_PROVIDER: postgresql
+      MCPTASKS_BOARD_CONNECTION: Host=db;Port=5432;Database=mcptasks;Username=mcptasks_board;Password=${MCPTASKS_BOARD_PASSWORD:-board-dev-password};Timeout=5;Application Name=board;Gss Encryption Mode=Disable
+    depends_on:
+      board-init:
+        condition: service_completed_successfully
+
+  # ---- The runtime board on SQL Server (REF-014, REF-036): the same, with its own profile. ----
+  #   docker compose --profile sqlserver --profile board-sqlserver up --build --wait
+
+  board-init-sqlserver:
+    image: ${MCPTASKS_SQLSERVER_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}
+    profiles: [board-sqlserver]
+    # Creates the read-only login mcptasks_board with the script the cloud environments use, as sa
+    # (the local container needs a server login), in the database mcptasks. Then exits.
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd"]
+    command: ["-C", "-S", "db-sqlserver", "-d", "mcptasks", "-U", "sa", "-b", "-i", "/compose/board-readonly-login.sql"]
+    environment:
+      SQLCMDPASSWORD: ${MCPTASKS_SQLSERVER_SA_PASSWORD:-Sa-dev-password1}
+      BOARD_PASSWORD: ${MCPTASKS_BOARD_PASSWORD:-board-dev-password}
+    volumes:
+      - ../../samples/McpTasks.RuntimeBoard/sql/board-readonly-login.sql:/compose/board-readonly-login.sql:ro
+    restart: "no"
+    depends_on:
+      migrate-sqlserver:
+        condition: service_completed_successfully
+
+  board-sqlserver:
+    <<: *board
+    profiles: [board-sqlserver]
+    environment:
+      <<: *board-environment
+      MCPTASKS_BOARD_PROVIDER: sqlserver
+      MCPTASKS_BOARD_CONNECTION: Server=db-sqlserver,1433;Database=mcptasks;User Id=mcptasks_board;Password=${MCPTASKS_BOARD_PASSWORD:-board-dev-password};TrustServerCertificate=True;Application Name=board
+    depends_on:
+      board-init-sqlserver:
+        condition: service_completed_successfully
+
+  # ---- Profile auth (REF-029): a real OpenID Connect provider for the authenticated sample. ----
+  # Not started by the postgres or sqlserver profiles, and starts nothing else:
+  #   docker compose -p mcptasks-auth --profile auth up --wait
+  # Dev mode, throwaway admin and users, plain http on 127.0.0.1 only. The issuer is derived from the
+  # address the caller uses: http://127.0.0.1:18180/realms/mcptasks
+  keycloak:
+    image: ${MCPTASKS_KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2}
+    profiles: [auth]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: kc-admin-throwaway
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${MCPTASKS_KEYCLOAK_ADMIN_PASSWORD:-Kc-Admin-Throwaway-1}
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./auth/realm-mcptasks.json:/opt/keycloak/data/import/realm-mcptasks.json:ro
+    ports:
+      - "127.0.0.1:${MCPTASKS_KEYCLOAK_PORT:-18180}:8080"
+    restart: "no"
+    healthcheck:
+      # Management interface (port 9000, container only); the image has no curl.
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/9000; printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; head -n 1 <&3 | grep -q " 200 "'
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 40s
+      start_interval: 2s
+
+volumes:
+  db-data:
+  sqlserver-data:

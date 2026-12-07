@@ -1,0 +1,338 @@
+name: release
+
+# NuGet release pipeline (CLD-029 to CLD-033). Nothing is published before a person approves.
+#
+# - A pushed tag v<SemVer> (the first is v1.0.0-preview.1; nothing lower is accepted) runs everything. The job
+#   `publish` waits for a person to approve the environment `nuget-publish`.
+# - workflow_dispatch is a REHEARSAL only: it runs validate, build-test and evidence and NEVER publishes.
+#   The input dryRun must stay true; false is refused in validate.
+# - Never pull_request or pull_request_target; never for forks.
+# Actions are pinned to major tags.
+
+run-name: release ${{ github.event_name == 'push' && github.ref_name || format('rehearsal {0}', inputs.version) }}
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to rehearse, for example 1.0.0-preview.1 (strict SemVer, not below the minimum release version)'
+        required: true
+        type: string
+      dryRun:
+        description: 'Rehearsal. Must be true: dispatch never publishes (publishing happens only from a pushed tag after approval)'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  validate:
+    # Never for forks: a fork has no environment, no variables and no right to publish.
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.mode.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4   # v4 major tag
+        with:
+          fetch-depth: 0
+      - name: No secret in the tracked files
+        shell: pwsh
+        run: |
+          ./eng/Test-NoSecrets.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./eng/Test-NoSecrets.ps1
+      - name: Dispatch can never publish
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.dryRun }}
+        shell: bash
+        run: |
+          echo "::error::workflow_dispatch is a rehearsal and never publishes. Push a tag to publish."
+          exit 1
+      - name: Version, minimum version and CHANGELOG section
+        id: version
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:EVENT -eq 'push') { ./eng/release/Get-ReleaseVersion.ps1 -Tag $env:REF_NAME -GitHubOutput }
+          else { ./eng/release/Get-ReleaseVersion.ps1 -Version $env:INPUT_VERSION -GitHubOutput }
+      - name: The commit is reachable from main
+        shell: bash
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Commit $GITHUB_SHA is not on main. Release only commits that were merged."
+            exit 1
+          fi
+      - name: The version does not exist on nuget.org yet (any of the four packages)
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./eng/release/Wait-NuGetIndex.ps1 -Version $env:VERSION -Mode Absent
+      - name: Mode
+        id: mode
+        shell: bash
+        run: |
+          echo "publish=${{ github.event_name == 'push' }}" >> "$GITHUB_OUTPUT"
+      - name: Summary
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          {
+            echo "## Release $VERSION"
+            echo
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Prerelease (NuGet prerelease and GitHub pre-release): $PRERELEASE"
+            if [ "$EVENT" = "push" ]; then echo "- Mode: tag push, publishing waits for the approval of the environment nuget-publish"
+            else echo "- Mode: REHEARSAL (workflow_dispatch). Nothing will be published."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-test:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Release build
+        shell: bash
+        run: >
+          dotnet build -c Release -p:Version=$VERSION
+          -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
+          -p:RepositoryCommit=${{ github.sha }}
+      - name: Fast test subset
+        shell: pwsh
+        run: ./eng/test-fast.ps1
+      - name: Full local test run (everything except Category=System, SQL Server provider project included)
+        shell: pwsh
+        run: |
+          $projects = @(
+            'tests/McpTasks.Durable.Tests',
+            'tests/McpTasks.Durable.PostgreSql.Tests',
+            'tests/McpTasks.Durable.SqlServer.Tests',
+            'tests/McpTasks.SystemTests')
+          $bad = @()
+          foreach ($p in $projects) {
+            dotnet test --project $p --no-build --filter-not-trait "Category=System"
+            if ($LASTEXITCODE -ne 0) { $bad += $p }
+          }
+          if ($bad.Count -gt 0) { throw "Failed test projects: $($bad -join ', ')" }
+      - name: Pack once
+        shell: bash
+        run: |
+          echo "PKG_DIR=$RUNNER_TEMP/packages" >> "$GITHUB_ENV"
+          # The four package projects only (the samples are not packable and would only add warnings).
+          # The template package follows in a later preview (eng/release/ReleaseCommon.ps1).
+          for p in src/McpTasks.Durable src/McpTasks.Durable.PostgreSql src/McpTasks.Durable.SqlServer src/McpTasks.Conformance; do
+            dotnet pack "$p" -c Release --no-build -p:Version=$VERSION \
+              -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }} \
+              -p:RepositoryCommit=${{ github.sha }} \
+              -o "$RUNNER_TEMP/packages"
+          done
+      - name: Validate the packages
+        shell: pwsh
+        run: ./eng/release/Test-Packages.ps1 -Folder $env:PKG_DIR -Version $env:VERSION
+      - name: Checksums and summary
+        shell: bash
+        run: |
+          cd "$PKG_DIR"
+          sha256sum *.nupkg *.snupkg > SHA256SUMS.txt
+          {
+            echo "## Packages $VERSION (four packages, built and tested once; publish uses exactly these files)"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+          retention-days: 30
+
+  evidence:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: A successful full Azure run exists for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE: ${{ vars.RELEASE_REQUIRE_AZURE_EVIDENCE }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$REQUIRE" = "false" ]; then
+            echo "::warning::RELEASED WITHOUT AZURE EVIDENCE (RELEASE_REQUIRE_AZURE_EVIDENCE is false)."
+            {
+              echo "## RELEASED WITHOUT AZURE EVIDENCE"
+              echo
+              echo "The repository variable RELEASE_REQUIRE_AZURE_EVIDENCE is false: commit \`$GITHUB_SHA\` was not required to have a successful full Azure run."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          runs=$(gh api "repos/$REPO/actions/workflows/azure.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
+            --jq ".workflow_runs[] | select(.head_sha == \"$GITHUB_SHA\" and .conclusion == \"success\" and .display_title == \"azure full $GITHUB_SHA\") | .html_url")
+          if [ -z "$runs" ]; then
+            echo "::error::No successful 'azure' run of tier full exists for commit $GITHUB_SHA. Run the azure workflow (tier full) on this commit first, or set RELEASE_REQUIRE_AZURE_EVIDENCE to false deliberately."
+            exit 1
+          fi
+          {
+            echo "## Azure evidence"
+            echo
+            echo "Successful full Azure run(s) for commit \`$GITHUB_SHA\`:"
+            echo "$runs" | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    # The approval gate: the environment nuget-publish has required reviewers. Only a pushed tag gets here.
+    if: ${{ github.event_name == 'push' && needs.validate.outputs.publish == 'true' }}
+    needs: [validate, build-test, evidence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: nuget-publish
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: The files are the ones that were tested
+        shell: bash
+        run: |
+          echo "PKG_DIR=$RUNNER_TEMP/packages" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/packages"
+          sha256sum --check SHA256SUMS.txt
+      - name: Attest build provenance (skipped when RELEASE_ATTEST is false; a private repository may lack attestations)
+        if: ${{ vars.RELEASE_ATTEST != 'false' }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/packages/*.nupkg
+            ${{ runner.temp }}/packages/*.snupkg
+      - name: NuGet trusted publishing login (short-lived key by OIDC, no stored API key)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push in dependency order
+        shell: bash
+        env:
+          NUGET_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          echo "::add-mask::$NUGET_KEY"
+          for id in McpTasks.Durable McpTasks.Durable.PostgreSql McpTasks.Durable.SqlServer McpTasks.Conformance; do
+            dotnet nuget push "$PKG_DIR/$id.$VERSION.nupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+            if [ -f "$PKG_DIR/$id.$VERSION.snupkg" ]; then
+              dotnet nuget push "$PKG_DIR/$id.$VERSION.snupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+            fi
+          done
+          {
+            echo "## Pushed $VERSION to nuget.org (four packages, each with symbols)"
+            echo
+            echo "- McpTasks.Durable"
+            echo "- McpTasks.Durable.PostgreSql"
+            echo "- McpTasks.Durable.SqlServer"
+            echo "- McpTasks.Conformance"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  verify-published:
+    if: ${{ always() && needs.publish.result == 'success' }}
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Wait until nuget.org lists all four packages (up to 15 minutes)
+        shell: pwsh
+        run: ./eng/release/Wait-NuGetIndex.ps1 -Version $env:VERSION -Mode Present -TimeoutMinutes 15
+      - name: Restore and build a consumer project from nuget.org
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'consumer'
+          $env:NUGET_PACKAGES = Join-Path $env:RUNNER_TEMP 'consumer-packages'
+          ./eng/release/New-ConsumerSmoke.ps1 -OutputDir $dir -Version $env:VERSION -Build
+      - name: A failure here needs a person
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          {
+            echo "## PUBLISHED, BUT VERIFICATION FAILED"
+            echo
+            echo "Version $VERSION was pushed to nuget.org and the check after it failed. A published version cannot be deleted."
+            echo "Look at the failing step above, then decide: fix forward with the next version, or unlist this one on nuget.org."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Published, but the verification failed. See the job summary."
+
+  github-release:
+    needs: [validate, publish, verify-published]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      TAG: ${{ needs.validate.outputs.tag }}
+      PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - name: Release notes from the CHANGELOG section of this version
+        shell: pwsh
+        run: ./eng/release/Get-ReleaseVersion.ps1 -Tag $env:TAG -NotesFile "$env:RUNNER_TEMP/notes.md"
+      - name: Create the GitHub Release (pre-release flag for prerelease versions)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flag=""
+          if [ "$PRERELEASE" = "true" ]; then flag="--prerelease"; fi
+          gh release create "$TAG" "$RUNNER_TEMP"/packages/*.nupkg "$RUNNER_TEMP"/packages/*.snupkg "$RUNNER_TEMP"/packages/SHA256SUMS.txt \
+            --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $flag

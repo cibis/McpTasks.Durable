@@ -1,0 +1,254 @@
+# Creates an on-demand Azure environment for ONE developer with their OWN `az login` (CLD-045 to CLD-049).
+#
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1                         # database profile: SQL server + 1 database
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Databases 3 -Sku S1
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting       # builds the sample image IN Azure (az acr build)
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting -Image ghcr.io/<owner>/<image>:<tag>   # external image
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -DryRun                 # prints every az command, creates nothing
+#
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting -WithBoard   # also the runtime board on http://127.0.0.1:18090
+#
+# -WithBoard (hosting only, CLD-060): after the app is up, creates the read-only SQL user mcptasks_board on the task
+# database `app` (generated password, never printed, only in the secrets file under `board`), and starts the runtime
+# board on THIS machine (127.0.0.1, no login of its own) reading that database. No Azure resource, so the cost estimate
+# does not change; the SQL firewall rule for your address (created above) is all it needs. Stop-AzureEnv.ps1 stops it.
+#
+# Drop it again with .\eng\azure\Stop-AzureEnv.ps1 -Name dev1. List environments with Show-AzureEnv.ps1.
+#
+# Profiles. database: resource group, Azure SQL server and the databases db1..dbN (run the SQL Server test suites
+# against Azure SQL; cheap). hosting: additionally the database `app`, the Container Apps environment, the sample
+# server (2 replicas), the migrate job, and the Key Vault that wraps the key ring (the CI stage 2 deployment).
+# hosting without -Image (and without MCPTASKS_SAMPLE_IMAGE) also creates a Basic Azure Container Registry in the
+# group and builds the image there with `az acr build` (no GitHub, no local Docker, no registry credential: the
+# managed identity pulls with AcrPull); with -Image no registry is created (CLD-056).
+#
+# Before anything is created: prerequisite check, the plan with the ESTIMATED COST PER HOUR and for the expiry
+# period, and a confirmation (`Create? (y/N)`) unless -Yes. The SQL administrator password is generated here,
+# never printed, and saved with the connection strings to .secrets/azure-env-<name>.json (gitignored, restricted
+# to your account). It reaches the CI scripts through the process environment and a temporary parameter file, never
+# a command line. Nothing is created in the CI naming space: resource group rg-mcptasks-dev-<name>, tag
+# purpose=mcptasks-dev. The expires tag is a reminder: it deletes nothing by itself (see SETUP.md for the sweeper).
+# Entra-only authentication of the SQL server (no password) is described in SETUP.md and not implemented.
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Name,
+    [ValidateSet('database', 'hosting')][string]$Profile = 'database',
+    [ValidateRange(1, 6)][int]$Databases = 1,
+    [string]$Location = $env:MCPTASKS_AZURE_LOCATION,
+    [string]$Subscription = '',
+    [ValidateRange(1, 168)][int]$ExpiresHours = 8,
+    [ValidateSet('S0', 'S1', 'S2')][string]$Sku = 'S1',
+    [string]$Image = $env:MCPTASKS_SAMPLE_IMAGE,
+    [string]$AllowedIpRange = '',
+    [switch]$WithBoard,
+    [ValidateRange(1024, 65535)][int]$BoardPort = 18090,
+    [switch]$Yes,
+    [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/AzureEnvCommon.ps1"
+$profileName = $Profile
+
+# 1. Arguments that can be checked without Azure.
+Assert-EnvName $Name
+$Location = Resolve-EnvLocation $Location
+[void](Get-EnvDatabaseNames -ProfileName $profileName -Databases $Databases)   # throws on too many
+if ($WithBoard -and $profileName -ne 'hosting') {
+    throw "-WithBoard needs -Profile hosting (the board reads the task database 'app' that only the hosting profile creates). Nothing was created."
+}
+# The image: an external one (-Image, no registry) or, for hosting without it, built in Azure into the run's registry.
+$buildImage = ($profileName -eq 'hosting' -and -not $Image)
+if ($profileName -eq 'hosting' -and $Image) {
+    if ($Image -cnotmatch '^[A-Za-z0-9._/:@-]+$') { throw "Invalid -Image '$Image'." }
+}
+if ($profileName -ne 'hosting') { $Image = '' }
+$prices = Get-EnvPrices
+$plan = Get-EnvPlan -Name $Name -ProfileName $profileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $prices -Registry:$buildImage
+$secretsPath = Get-EnvSecretsPath -Name $Name
+$names = $plan.Names
+$runId = $plan.RunId
+if ($buildImage) { $Image = Get-EnvImageReference -LoginServer "$($names.Registry).azurecr.io" -RunId $runId }   # the real login server is read after the first deployment
+
+# 2. Prerequisites.
+if ($DryRun) { Write-Host '[dry-run] nothing is created and no az command is run; the commands below are what a real run does.' }
+Write-Host '== prerequisites'
+$pre = Test-EnvPrerequisites -ProfileName $profileName -Subscription $Subscription -DryRun:$DryRun -Registry:$buildImage
+foreach ($w in $pre.Warnings) { Write-Host "WARNING: $w" }
+if ($pre.Errors.Count -gt 0) {
+    $pre.Errors | ForEach-Object { Write-Host "ERROR: $_" }
+    throw "Prerequisites not met ($($pre.Errors.Count)). Nothing was created."
+}
+$account = $pre.Account
+if ($WithBoard) {
+    $boardErrors = @(Test-BoardPrerequisites)
+    foreach ($e in $boardErrors) { Write-Host "$(if ($DryRun) { 'WARNING' } else { 'ERROR' }): $e" }
+    if ($boardErrors.Count -gt 0 -and -not $DryRun) { throw 'Prerequisites of the board not met. Nothing was created.' }
+    if (-not (Test-LocalPortFree $BoardPort) -and -not $DryRun) { throw "Port $BoardPort on 127.0.0.1 is in use: choose another with -BoardPort. Nothing was created." }
+}
+
+# 3. Refuse to touch an existing environment (it is never replaced or extended silently).
+$exists = Invoke-AzProbe -DryRun:$DryRun -Arguments @('group', 'exists', '--name', $names.ResourceGroup, '--subscription', $account.Id)
+if (-not $DryRun -and $exists.Output -eq 'true') {
+    throw "Environment '$Name' already exists ($($names.ResourceGroup)). Nothing was changed. Use another name, or drop it first: .\eng\azure\Stop-AzureEnv.ps1 -Name $Name"
+}
+# A leftover subscription-level deployment record of an earlier environment of this name (for example of a group
+# deleted by hand) pins its region and makes a Start in another region fail with InvalidDeploymentLocation
+# (CLD-057). The group is gone, so a record of a developer environment of this very name is deleted below, after the
+# confirmation; any other deployment of that name stops here. Read only.
+$recordAction = [pscustomobject]@{ Action = 'none'; Message = '' }
+if ($DryRun) { Invoke-Az -DryRun -Arguments @('deployment', 'sub', 'show', '--name', $names.Deployment, '--query', '<name, location, runId, purpose>') }
+else {
+    $recordAction = Get-DeploymentRecordAction -Record (Get-DeploymentRecord $runId) -RunId $runId
+    if ($recordAction.Action -eq 'refuse') { throw "$($recordAction.Message) Nothing was changed." }
+}
+if (Test-Path -LiteralPath $secretsPath) { Write-Host "NOTE: an older secrets file for '$Name' exists and will be replaced: $secretsPath" }
+
+# 4. The plan, the subscription and the confirmation.
+Write-Host '== plan'
+Write-Host "Subscription: $($account.Name) ($($account.Id))"
+Format-EnvPlan -Plan $plan -Location $Location | ForEach-Object { Write-Host $_ }
+Write-Host "  secrets file   : $secretsPath"
+if ($WithBoard) {
+    Write-Host "  runtime board  : a local process on http://127.0.0.1:$BoardPort reading database 'app' as the read-only user $($script:BoardUser) (no Azure resource; the cost estimate above does not change)"
+}
+if ($DryRun) { Write-Host '[dry-run] no confirmation asked.' }
+elseif (-not (Confirm-EnvAction -Prompt 'Create? (y/N)' -Yes:$Yes)) { Write-Host 'Cancelled. Nothing was created.'; exit 1 }
+Set-EnvSubscription -Subscription $Subscription -DryRun:$DryRun
+if ($Subscription -and -not $DryRun) { Write-Host "az default subscription is now $($account.Name) (az account set)." }
+
+# 5. Create. The password lives in the process environment while the CI scripts run, then the caller's values are restored.
+$saved = Save-EnvVars @('MCPTASKS_SQL_ADMIN_PASSWORD', 'MCPTASKS_SQLSERVER_CONNECTION', 'MCPTASKS_SYSTEM_TARGET',
+    'MCPTASKS_AZURE_RESOURCE_GROUP', 'MCPTASKS_AZURE_APP_NAME', 'MCPTASKS_AZURE_BASE_URL')
+$tags = New-EnvTags $plan
+# Computed once: every deployment of this environment passes the same expires tag (a repeated deployment must not change values).
+$expiresAt = $plan.ExpiresUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+$owner = $account.User
+$ip = '<your public IP>'
+$baseUrl = ''
+$how = ''
+$boardUrl = ''
+$boardFailed = $false
+try {
+    if (-not $DryRun) {
+        $password = New-SqlAdminPassword
+        [Environment]::SetEnvironmentVariable('MCPTASKS_SQL_ADMIN_PASSWORD', $password, 'Process')
+        $ip = Get-RunnerIp   # your public IPv4, from api.ipify.org (the firewall rule of the server and the ingress)
+    }
+    $range = if ($AllowedIpRange) { $AllowedIpRange } else { $ip }
+
+    if ($recordAction.Action -eq 'delete') {
+        Write-Host $recordAction.Message
+        if (-not (Remove-DeploymentRecord -RunId $runId)) { throw "The leftover deployment record $($names.Deployment) could not be deleted: az deployment sub delete --name $($names.Deployment)" }
+    }
+    if ($DryRun) { Write-Host '[dry-run] a leftover deployment record of this environment name (any region) is deleted here first (az deployment sub delete --name <record>); another deployment of that name stops the script' }
+
+    Write-Host "== 1. resource group and SQL server$(if ($buildImage) { ' and container registry' })"
+    & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
+        -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -CreateRegistry:$buildImage -DryRun:$DryRun
+    if ($DryRun) { Write-Host "[dry-run] read the server name, admin login$(if ($buildImage) { ' and the registry login server' }) from the deployment outputs (az deployment sub show), write the secrets file" }
+    else {
+        $o = Get-RunDeploymentOutputs $runId
+        $doc = [ordered]@{
+            environment = $Name; resourceGroup = $names.ResourceGroup; profile = $profileName; location = $Location
+            server = [string]$o.sqlServerFqdn.value; adminLogin = [string]$o.sqlAdminLogin.value; adminPassword = $password
+            databases = @($plan.TestDatabases | ForEach-Object { [ordered]@{ name = $_; connectionString = (New-EnvConnectionString $o.sqlServerFqdn.value $_ $o.sqlAdminLogin.value $password) } })
+        }
+        if ($buildImage) {
+            $loginServer = [string]$o.registryLoginServer.value
+            if (-not $loginServer) { throw 'The deployment returned no registry login server.' }
+            $Image = Get-EnvImageReference -LoginServer $loginServer -RunId $runId
+            $doc['registry'] = [ordered]@{ name = [string]$o.registryName.value; loginServer = $loginServer; image = $Image }   # not secrets
+        }
+        if ($profileName -eq 'hosting') { $doc['appDatabase'] = [ordered]@{ name = 'app'; connectionString = (New-EnvConnectionString $o.sqlServerFqdn.value 'app' $o.sqlAdminLogin.value $password) } }
+        $how = Save-EnvSecrets -Path $secretsPath -Document $doc
+        Write-Host "Secrets file written ($how)."
+    }
+
+    Write-Host "== 2. databases ($(@($plan.AllDatabases) -join ', '))"
+    & "$PSScriptRoot/New-RunDatabase.ps1" -RunId $runId -Phase dev -Names @($plan.AllDatabases) -Sku $Sku -RunnerIp $ip -DryRun:$DryRun
+
+    if ($profileName -eq 'hosting') {
+        if ($buildImage) {
+            Write-Host "== 3. image: build in Azure into the registry $($names.Registry) (az acr build)"
+            Invoke-EnvImageBuild -Registry $names.Registry -Image $Image -DryRun:$DryRun
+            if (-not $DryRun) {
+                [void](Save-EnvSecrets -Path $secretsPath -Document $doc)
+                Write-Host "Image built and pushed: $Image"
+            }
+        }
+        else { Write-Host '== 3. image: external image (-Image), nothing is built and no registry exists' }
+        Write-Host '== 4. hosting: environment, Key Vault, migrate job'
+        $global:LASTEXITCODE = 0
+        & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
+            -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -AllowAzureServices -DeployHosting -SkipApp `
+            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app -DryRun:$DryRun
+        Write-Host '== 5. migrate'
+        & "$PSScriptRoot/Invoke-AzureMigrate.ps1" -RunId $runId -DryRun:$DryRun
+        if (-not $DryRun -and $LASTEXITCODE -ne 0) { throw 'The migrate job failed.' }
+        Write-Host '== 6. sample server'
+        & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
+            -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -AllowAzureServices -DeployHosting `
+            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app -DryRun:$DryRun
+        if ($DryRun) { Write-Host '[dry-run] wait until <base url>/health/ready answers 200 (Wait-AzureApp.ps1)' }
+        else {
+            $global:LASTEXITCODE = 0
+            & "$PSScriptRoot/Wait-AzureApp.ps1" -RunId $runId
+            if ($LASTEXITCODE -ne 0) { throw 'The sample server did not become ready.' }
+            $baseUrl = [string][Environment]::GetEnvironmentVariable('MCPTASKS_AZURE_BASE_URL', 'Process')
+            $doc['baseUrl'] = $baseUrl
+            [void](Save-EnvSecrets -Path $secretsPath -Document $doc)
+        }
+        if ($WithBoard) {
+            Write-Host '== 7. runtime board (local, read-only)'
+            if ($DryRun) { Write-EnvBoardDryRun -Name $Name -Port $BoardPort }
+            else {
+                # A board failure does not undo the environment: it is ready, the board can be started again (Show-AzureBoard.ps1).
+                try {
+                    $boardCs = Initialize-EnvBoardSecret -Path $secretsPath -Name $Name
+                    Write-Host "Read-only user $($script:BoardUser) ready on database app; connection string saved in the secrets file under 'board'."
+                    $boardUrl = Start-EnvBoard -Name $Name -ConnectionString $boardCs -Port $BoardPort
+                    $boardCs = $null
+                }
+                catch { $boardFailed = $true; Write-Host "ERROR (board): $($_.Exception.Message)" }
+            }
+        }
+    }
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)"
+    Write-Host "Start failed. What was created so far is still there and billing: drop it with .\eng\azure\Stop-AzureEnv.ps1 -Name $Name"
+    exit 1
+}
+finally {
+    Restore-EnvVars $saved
+    $password = $null
+}
+
+# 6. What to do next. Only the path is printed: the lines below READ the file.
+Write-Host ''
+if ($DryRun) { Write-Host "[dry-run] done. A real run ends with the lines below (path of the secrets file, load commands, Stop command)." }
+else { Write-Host "Environment '$Name' is ready (profile $profileName). Estimated cost $($plan.Cost.PerHourUsd.ToString('N4', [Globalization.CultureInfo]::InvariantCulture)) USD per hour. The expiry tag ($($plan.ExpiresUtc.ToString('yyyy-MM-dd HH:mm')) UTC) is only a reminder: drop the environment yourself." }
+Write-Host "Secrets file (contains the SQL password and connection strings; gitignored$(if ($how) { "; $how" })):"
+Write-Host "  $secretsPath"
+Write-Host 'Load a database into the SQL Server tests (external mode) in PowerShell; nothing secret is printed:'
+Get-EnvLoadCommands -Path $secretsPath -Count @($plan.TestDatabases).Count | ForEach-Object { Write-Host "  $_" }
+Write-Host '  .\eng\test-azure-fast.ps1          # SQL Server conformance against that database'
+if ($profileName -eq 'hosting') {
+    $shown = if ($baseUrl) { $baseUrl } else { '<https url of the sample server, printed by a real run>' }
+    Write-Host "Sample server: $shown   (reachable only from: $range)"
+    if ($buildImage) {
+        Write-Host "Container registry: $($names.Registry)   image: $Image   (not secrets; also in the secrets file)"
+    }
+    else { Write-Host "Image: $Image   (external, no registry)" }
+}
+if ($WithBoard) {
+    if ($boardUrl) { Write-Host "Runtime board: $boardUrl   (this machine only, no login; read-only user $($script:BoardUser); stopped by Stop-AzureEnv.ps1)" }
+    elseif ($DryRun) { Write-Host "Runtime board: http://127.0.0.1:$BoardPort   (a real run prints it after the health check)" }
+    else { Write-Host "Runtime board NOT started. The environment is ready; try again with: .\eng\azure\Show-AzureBoard.ps1 -Name $Name" }
+}
+Write-Host 'See your environments:   .\eng\azure\Show-AzureEnv.ps1'
+Write-Host "Drop it when done:       .\eng\azure\Stop-AzureEnv.ps1 -Name $Name"
+if ($boardFailed) { exit 1 }
+exit 0

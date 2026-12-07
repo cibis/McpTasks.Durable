@@ -1,0 +1,68 @@
+# Tests (`tests`, `system-tests`) — black-box
+
+Test sessions cannot read implementation under `src/` or `samples/`; they see specs, docs,
+`Contracts/` folders, `PublicAPI.*.txt` and project files. Work through the `spec-to-tests` skill.
+
+| Project | Module | Covers | Read |
+|---|---|---|---|
+| `McpTasks.Durable.Tests/` | tests | Unit tests per core module (folders `Hosting/`, `Protocol/`, `Storage/`, `Execution/`, `ControlPlane/`, `Telemetry/`) | `docs/specs/<module>.md` + that module's `Contracts/README.md` |
+| `McpTasks.Durable.PostgreSql.Tests/` | tests | Conformance suite on PostgreSQL + PG-* rows | `docs/specs/postgresql.md`, `docs/specs/conformance.md` |
+| `McpTasks.Durable.SqlServer.Tests/` | tests | Conformance suite on SQL Server + SQL-* rows | `docs/specs/sqlserver.md`, `docs/specs/conformance.md` |
+| `McpTasks.SystemTests/` | system-tests | Chaos CH-01…16, load LT-L1…L8 | `McpTasks.SystemTests/CLAUDE.md` |
+| `McpTasks.AuthenticatedSample.Tests/` | system-tests | The authenticated sample server (`samples/McpTasks.Sample.Authenticated`): rejection cases and owner isolation with real signed tokens from a local issuer; black-box over HTTP | `docs/specs/reference.md` (authentication rows), the sample's README |
+
+Unit tests and provider tests may use internal contracts (the core grants `InternalsVisibleTo` to
+the unit test project and both provider test projects), but only the types in `Contracts/` folders
+— never other internal types. Provider tests (`Provider/`) drive the Storage contracts. Fakes of
+contracts live in `McpTasks.Durable.Tests/Fakes/`.
+
+Provider-neutral test bodies live in the PostgreSQL test project and are linked into the SQL Server
+project (`SQLSERVER_TESTS` selects the provider), so both run the same assertions. Per-provider SQL
+goes in each project's `Database/` helpers.
+
+## SQL Server provider tests against one external database
+
+`McpTasks.Durable.SqlServer.Tests` (outside `Conformance/`) runs in two modes:
+
+- **Container mode** (default, variable unset): one SQL Server container for the project, a new database per test.
+- **External mode**: `MCPTASKS_SQLSERVER_CONNECTION` set and non-empty to an ADO.NET connection string with
+  admin rights to ONE existing, empty database (SQL Server or Azure SQL Database). No container is started
+  and no database is ever created, altered or dropped. Every `CreateDatabaseAsync` / `CreateEmptyDatabaseAsync`
+  resets that database instead (database triggers, foreign keys, every object and user schema, the users and
+  the role `mcptasks_app`), applies the schema with `migrate` and creates the users. On Azure SQL Database
+  the application users are contained users with a password (`mcptasks_service@<server>` as login name,
+  `VIEW DATABASE STATE`); elsewhere they are logins as in container mode. Test classes wait for each other
+  (`ExternalClassGate`, a class fixture of `IServerTests`, one process-wide semaphore), so classes never
+  run in parallel against the database. The shipped conformance fixture has its own semaphore: do not run
+  the `Conformance` classes and the provider classes in the same process in this mode.
+- **`[Trait("Server", "Own")]`** (class or method) marks tests that need a server of their own: `sa`,
+  `CREATE DATABASE`, a second database, server logins, `ALTER DATABASE ... SET` options, a container, a time
+  zone, a TCP forwarder in front of the server, a default connect timeout under test (external mode forces 60 s). They are excluded in external mode with
+  `--filter-not-trait "Server=Own"`. A test without the trait must pass in external mode; where only some
+  methods of a class need the server, the trait is on the methods and the class stays in a group.
+- **`azure-groups.json`** (copied to the output): `groups` (at most 4: a run also needs one database for the fast tier and one for the system scenarios,
+  and at most 6 databases are allowed per run; each group has a `name` and `classes`) are the
+  jobs of the Azure run, each in a process of its own (never together with the `Conformance` classes), `ownServer` the classes whose tests are all Own. Every test class outside
+  `Conformance/` with a test that is not Own is in exactly one group; `AzureGroupsTests` fails when the file
+  and the classes disagree (it needs no database). Its durations are estimates until the first Azure run.
+  The CI scripts in `eng/azure/` read it (`docs/specs/cloud.md`).
+
+Run a group locally against a container (`dotnet build` first; substitute the group's classes):
+
+```bash
+docker run -d --name mcptasks-ext -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=Ext-passw0rd!" -p 127.0.0.1::1433 mcr.microsoft.com/mssql/server:2022-latest
+docker port mcptasks-ext 1433            # the host port; then create the empty database once: CREATE DATABASE ext_empty
+export MCPTASKS_SQLSERVER_CONNECTION="Server=127.0.0.1,<port>;Database=ext_empty;User Id=sa;Password=Ext-passw0rd!;TrustServerCertificate=True;Encrypt=True"
+dotnet test --project tests/McpTasks.Durable.SqlServer.Tests --no-build --filter-not-trait "Server=Own" \
+  --filter-class "*.SchemaTests" --filter-class "*.CollationTests"      # the classes of one group
+docker rm -f mcptasks-ext
+```
+
+## Commands
+
+```bash
+powershell -File eng/test-fast.ps1                  # default subset (see the root CLAUDE.md)
+dotnet test --project <test project> --filter-trait "Req=EXE-021"   # one requirement
+dotnet test --filter-not-trait "Category=System"    # full run: needs the user's approval
+dotnet test --project tests/McpTasks.AuthenticatedSample.Tests   # authenticated sample, real tokens: the whole project is in the full run; the fast subset runs it without Realm=Keycloak and Slow=true (needs Docker)
+```

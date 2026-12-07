@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "runId": { "value": "<run-id, a-z 0-9 -, max 24>" },
+    "location": { "value": "<azure-region, for example eastus>" },
+    "owner": { "value": "<who or what started the run>" },
+    "expiresHours": { "value": 3 },
+    "sqlAdminPassword": { "value": "<generated per run by Invoke-AzureUp.ps1; never commit>" },
+    "runnerIp": { "value": "<public IPv4 of the runner>" },
+    "deployHosting": { "value": false },
+    "image": { "value": "ghcr.io/<owner>/mcptasks-sample-server:<tag>" },
+    "allowedIpRanges": { "value": [ "<client IPv4 or CIDR>" ] },
+    "enableQueueScaling": { "value": false }
+  }
+}

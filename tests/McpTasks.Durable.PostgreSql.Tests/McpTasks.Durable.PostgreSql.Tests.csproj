@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs McpTasks.Conformance against the PostgreSQL provider, plus PG-* spec tests
+       (schema settings, guardrails, PgBouncer compatibility). Testcontainers, Docker required. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\McpTasks.Durable.PostgreSql\McpTasks.Durable.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\McpTasks.Conformance\McpTasks.Conformance.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+
+</Project>

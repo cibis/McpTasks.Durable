@@ -1,0 +1,14 @@
+<Project>
+
+  <!-- The provider packages use internals of the core package, so a provider package must install
+       only with the core version it was built with: its dependency is the exact range [x]. -->
+  <Target Name="McpTasksExactCoreDependency" AfterTargets="_GetProjectReferenceVersions"
+          Condition="'$(PackageId)' == 'McpTasks.Durable.PostgreSql' Or '$(PackageId)' == 'McpTasks.Durable.SqlServer'">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Condition="'%(Filename)' == 'McpTasks.Durable'">
+        <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+
+</Project>

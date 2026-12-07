@@ -1,0 +1,145 @@
+using McpTasks.Durable.Hosting.Contracts;
+using McpTasks.Durable.PostgreSql;
+using McpTasks.Durable.SqlServer;
+using McpTasks.Sample.Server;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+
+// REF-002: the reference server. The same executable serves, migrates and runs preStop.
+var builder = WebApplication.CreateBuilder(args);
+
+var sample = builder.Configuration.GetSection("Sample").Get<SampleOptions>() ?? new SampleOptions();
+var instance = new SampleInstance(
+    !string.IsNullOrWhiteSpace(sample.InstanceName)
+        ? sample.InstanceName
+        : Environment.GetEnvironmentVariable("CONTAINER_APP_REPLICA_NAME") is { Length: > 0 } replica
+            ? replica
+            : Environment.MachineName);
+builder.Services.AddSingleton(instance);
+
+// REF-013: the database is chosen by configuration.
+var provider = builder.Configuration["Tasks:Provider"] ?? "postgresql";
+var sqlServer = string.Equals(provider, "sqlserver", StringComparison.OrdinalIgnoreCase);
+if (!sqlServer && !string.Equals(provider, "postgresql", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException(
+        $"Tasks:Provider '{provider}' is not supported by this sample. Use 'postgresql' or 'sqlserver'.");
+}
+
+builder.Services
+    .AddMcpServer()
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithTools<SampleTools>()
+    .WithDurableTasks(o =>
+    {
+        // Every other option binds from the Tasks section inside the library.
+        var connectionString = RequiredConnectionString(builder.Configuration);
+        var control = builder.Configuration.GetConnectionString("TasksControl");
+        var hasControl = !string.IsNullOrWhiteSpace(control);
+        if (sqlServer)
+        {
+            // One connection string only: the library derives the control connections from it.
+            if (hasControl)
+            {
+                throw new InvalidOperationException(
+                    "ConnectionStrings:TasksControl is for PostgreSQL only. Remove it.");
+            }
+
+            o.UseSqlServer(connectionString);
+        }
+        else if (hasControl)
+        {
+            // The main pool may go through PgBouncer; the control connections must be direct.
+            o.UsePostgreSql(connectionString, control!);
+        }
+        else
+        {
+            o.UsePostgreSql(connectionString);
+        }
+
+        o.InstanceLabels.TryAdd("name", instance.Name);
+
+        // Stored requests are encrypted with the key ring below.
+        o.UseDataProtection();
+    });
+
+// The host must wait at least as long as the grace period the library drains within. Read from
+// configuration: resolving the library's options here would validate them before a command runs.
+var gracePeriod = builder.Configuration.GetValue("Tasks:TerminationGracePeriodSeconds", 30);
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(Math.Max(gracePeriod, 0)));
+
+// One key ring, in the task database, and one application name for every instance: any instance
+// must be able to decrypt a request another one stored.
+// REF-026: optionally wrapped with an Azure Key Vault key; a malformed key id stops the start (REF-027).
+var dataProtection = builder.Services.AddDataProtection().SetApplicationName(sample.DataProtectionApplicationName);
+var keysProtected = KeyRingProtection.Apply(dataProtection, builder.Configuration);
+builder.Services.AddSingleton(services =>
+{
+    var connectionString = RequiredConnectionString(services.GetRequiredService<IConfiguration>());
+    return sqlServer
+        ? DatabaseKeyRing.SqlServer(connectionString)
+        : DatabaseKeyRing.PostgreSql(connectionString);
+});
+builder.Services
+    .AddOptions<KeyManagementOptions>()
+    .Configure<DatabaseKeyRing>((o, keyRing) => o.XmlRepository = keyRing);
+
+if (sample.TrustOwnerHeader)
+{
+    // For tests and local use only: the caller says who it is.
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddSingleton<IMcpTaskOwnerResolver, HeaderOwnerResolver>();
+}
+
+builder.Services.AddSingleton<IMcpTaskTerminalCallback, TerminalTaskLogger>();
+
+if (sample.ExposeMetrics)
+{
+    builder.Services.AddSingleton<MetricsSnapshot>();
+}
+
+// await using: the log of a failed command is written before the process exits.
+await using var app = builder.Build();
+
+if (await app.RunDurableTasksCommandAsync(args) is { } exitCode)
+{
+    if (exitCode == 0 && args[0] == "migrate")
+    {
+        exitCode = await KeyRingMigration.RunAsync(app.Services);
+    }
+
+    return exitCode;
+}
+
+if (!keysProtected && !app.Environment.IsDevelopment())
+{
+    app.Logger.KeyRingNotProtected(); // REF-028
+}
+
+if (!sample.TrustOwnerHeader)
+{
+    app.Logger.NoAuthentication();
+}
+
+MapHealth("/health/live", "live");
+MapHealth("/health/ready", "ready");
+MapHealth("/health/startup", "startup");
+app.MapMcp("/mcp");
+
+if (sample.ExposeMetrics)
+{
+    // Resolved now so that it listens from the start.
+    var metrics = app.Services.GetRequiredService<MetricsSnapshot>();
+    app.MapGet("/sample/metrics", () => Results.Json(metrics.Read()));
+}
+
+await app.RunAsync();
+return 0;
+
+void MapHealth(string path, string tag) =>
+    app.MapHealthChecks(path, new() { Predicate = check => check.Tags.Contains(tag) });
+
+static string RequiredConnectionString(IConfiguration configuration) =>
+    configuration.GetConnectionString("Tasks") is { Length: > 0 } value
+        ? value
+        : throw new InvalidOperationException("Set the connection string ConnectionStrings:Tasks.");
