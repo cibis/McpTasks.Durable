@@ -68,6 +68,15 @@ public abstract class DurableTasksFixture : McpTaskStoreFixture
     /// <param name="cancellationToken">Cancelled when the test run is cancelled.</param>
     public abstract ValueTask CrashAsync(ConformanceInstance instance, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Describes the stored state and the database sessions of the instances, to explain a cross-instance
+    /// test that timed out. Appended to the failure message of the crash tests. Default: nothing.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the queries.</param>
+    /// <returns>Plain text, or an empty string.</returns>
+    public virtual ValueTask<string> DescribeStateAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult(string.Empty);
+
     /// <inheritdoc />
     public override ValueTask DisposeAsync()
     {

@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using McpTasks.Durable.Hosting.Contracts;
 using Microsoft.Data.SqlClient;
 using Testcontainers.MsSql;
@@ -31,6 +33,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     private static readonly SemaphoreSlim ExternalTurn = new(1, 1);
 
     private readonly InstanceForwarders _forwarders = new();
+    private readonly ConcurrentQueue<string> _notes = new();
 
     // The suffix meets the server's password policy, which hexadecimal digits alone do not.
     private readonly string _password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) + "-aZ9";
@@ -100,6 +103,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     public override async ValueTask ResetAsync(CancellationToken cancellationToken)
     {
         _forwarders.CloseAll();
+        _notes.Clear();
 
         if (_externalConnection is not null)
         {
@@ -125,12 +129,73 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         ArgumentNullException.ThrowIfNull(instance);
 
         _forwarders.CutOff(instance.Name);
+        Note($"crash of instance '{instance.Name}': forwarder cut");
         if (_externalConnection is not null)
         {
             // A session that the server redirected past the forwarder is ended on the server.
-            await KillSessionsAsync(
-                AdministratorString(_externalDatabase), "program_name = @name", ApplicationName(instance), cancellationToken);
+            try
+            {
+                Note($"KILL of sessions of '{ApplicationName(instance)}': " + await KillSessionsAsync(
+                    AdministratorString(_externalDatabase), "program_name = @name", ApplicationName(instance), cancellationToken));
+            }
+            catch (SqlException error)
+            {
+                Note($"KILL of sessions of '{ApplicationName(instance)}' did not run: {error.Message}");
+                throw;
+            }
         }
+        else
+        {
+            Note("no KILL: the database is a container, where the forwarder cut ends the connections");
+        }
+    }
+
+    /// <inheritdoc />
+    public override async ValueTask<string> DescribeStateAsync(CancellationToken cancellationToken)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Fixture notes:");
+        foreach (var note in _notes)
+        {
+            text.Append("  ").AppendLine(note);
+        }
+
+        try
+        {
+            await using var sql = new SqlConnection(AdministratorConnection());
+            await sql.OpenAsync(cancellationToken);
+            await DumpAsync(text, sql, "database time", "SELECT SYSUTCDATETIME() AS utc_now, SYSDATETIMEOFFSET() AS now_offset;", cancellationToken);
+            await DumpAsync(
+                text, sql, "mcptasks.instances (there is no heartbeat time column)",
+                "SELECT instance_id, state, dead_reason, lease_expires_at, claims_15m, labels FROM mcptasks.instances ORDER BY instance_id;",
+                cancellationToken);
+            await DumpAsync(
+                text, sql, "mcptasks.active_tasks",
+                "SELECT TOP (50) task_id, status, instance_id, tool_name, queued_at, claimed_at, expires_at FROM mcptasks.active_tasks ORDER BY queued_at;",
+                cancellationToken);
+            await DumpAsync(
+                text, sql, "sessions of the application login, with blocking info",
+                $"""
+                SELECT s.session_id, s.program_name, s.status, s.login_time, s.last_request_start_time,
+                       s.last_request_end_time, s.open_transaction_count, r.status AS request_status,
+                       r.command, r.wait_type, r.wait_time, r.blocking_session_id
+                FROM sys.dm_exec_sessions s
+                LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
+                WHERE s.is_user_process = 1 AND (s.login_name = N'{ApplicationLogin}' OR s.program_name LIKE N'mcptasks-conformance-%')
+                ORDER BY s.program_name, s.session_id;
+                """,
+                cancellationToken);
+            await DumpAsync(
+                text, sql, "requests that are blocked",
+                "SELECT session_id, blocking_session_id, wait_type, wait_time, command FROM sys.dm_exec_requests WHERE blocking_session_id <> 0;",
+                cancellationToken);
+        }
+        catch (Exception error) when (error is SqlException or InvalidOperationException)
+        {
+            text.Append("(administrator connection failed: ").Append(error.Message).AppendLine(")");
+        }
+
+        return text.ToString();
     }
 
     /// <inheritdoc />
@@ -352,10 +417,11 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
     }
 
-    private static async Task KillSessionsAsync(
+    private static async Task<string> KillSessionsAsync(
         string connection, string predicate, string? name, CancellationToken cancellationToken)
     {
         var ids = new List<int>();
+        var outcome = new List<string>();
         await using var sql = new SqlConnection(connection);
         await sql.OpenAsync(cancellationToken);
         await using (var query = new SqlCommand(
@@ -380,11 +446,55 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
                 await using var kill = new SqlCommand(
                     "KILL " + id.ToString(CultureInfo.InvariantCulture), sql);
                 await kill.ExecuteNonQueryAsync(cancellationToken);
+                outcome.Add($"KILL {id} succeeded");
             }
-            catch (SqlException)
+            catch (SqlException error)
             {
-                // The session ended on its own.
+                // Often the session ended on its own; the diagnostics of a failed test say so.
+                outcome.Add($"KILL {id} failed: {error.Message}");
             }
+        }
+
+        return ids.Count == 0
+            ? "found no session to kill"
+            : $"found {ids.Count} session(s): " + string.Join("; ", outcome);
+    }
+
+    private string AdministratorConnection() => _externalConnection is not null
+        ? AdministratorString(_externalDatabase)
+        : ConnectionString(
+            Container.Hostname, Container.GetMappedPublicPort(MsSqlBuilder.MsSqlPort), MsSqlBuilder.DefaultUsername);
+
+    private void Note(string text) =>
+        _notes.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{DateTime.UtcNow:HH:mm:ss.fff}Z {text}"));
+
+    private static async Task DumpAsync(
+        StringBuilder text, SqlConnection sql, string title, string query, CancellationToken cancellationToken)
+    {
+        text.AppendLine().Append("-- ").AppendLine(title);
+        try
+        {
+            await using var command = new SqlCommand(query, sql) { CommandTimeout = 20 };
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            text.AppendLine(string.Join(" | ", Enumerable.Range(0, reader.FieldCount).Select(reader.GetName)));
+            var rows = 0;
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                text.AppendLine(string.Join(" | ", values.Select(value =>
+                    value is DBNull ? "NULL" : Convert.ToString(value, CultureInfo.InvariantCulture))));
+                rows++;
+            }
+
+            if (rows == 0)
+            {
+                text.AppendLine("(no rows)");
+            }
+        }
+        catch (Exception error) when (error is SqlException or InvalidOperationException)
+        {
+            text.Append("(query failed: ").Append(error.Message).AppendLine(")");
         }
     }
 

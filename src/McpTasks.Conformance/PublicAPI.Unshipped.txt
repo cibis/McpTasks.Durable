@@ -123,6 +123,8 @@ static McpTasks.Conformance.ConformanceInstance.operator ==(McpTasks.Conformance
 virtual McpTasks.Conformance.ConformanceTests<TFixture>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 virtual McpTasks.Conformance.ConformanceTests<TFixture>.InitializeAsync() -> System.Threading.Tasks.ValueTask
 virtual McpTasks.Conformance.DurableTasksFixture.UseRequestProtection.get -> bool
+virtual McpTasks.Conformance.DurableTasksFixture.DescribeStateAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
+override McpTasks.Conformance.SqlServerDurableTasksFixture.DescribeStateAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
 virtual McpTasks.Conformance.DurableTasksFixture.ConfigureOptions(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options) -> void
 virtual McpTasks.Conformance.McpTaskStoreFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
 virtual McpTasks.Conformance.McpTaskStoreFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask

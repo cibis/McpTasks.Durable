@@ -8,7 +8,13 @@ internal sealed class LogCapture : ILoggerProvider
 {
     private const int Capacity = 200;
 
+    // Information of the control plane (heartbeat, reaper, instance loop, leader) has a ring of its own, so
+    // that it never pushes a warning out; it is printed with the log, which only a failed test prints.
+    private const int ControlPlaneCapacity = 400;
+    private const string ControlPlaneCategory = "McpTasks.Durable.ControlPlane";
+
     private readonly ConcurrentQueue<string> _entries = new();
+    private readonly ConcurrentQueue<string> _controlPlane = new();
 
     public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
 
@@ -16,14 +22,19 @@ internal sealed class LogCapture : ILoggerProvider
     {
     }
 
-    public override string ToString() => string.Join(Environment.NewLine, _entries);
+    public override string ToString() =>
+        string.Join(Environment.NewLine, _entries)
+        + (_controlPlane.IsEmpty
+            ? string.Empty
+            : Environment.NewLine + "Control plane, Information and above:" + Environment.NewLine
+                + string.Join(Environment.NewLine, _controlPlane));
 
-    private void Add(string entry)
+    private static void Add(ConcurrentQueue<string> queue, int capacity, string entry)
     {
-        _entries.Enqueue(entry);
-        while (_entries.Count > Capacity)
+        queue.Enqueue(entry);
+        while (queue.Count > capacity)
         {
-            _entries.TryDequeue(out _);
+            queue.TryDequeue(out _);
         }
     }
 
@@ -32,7 +43,11 @@ internal sealed class LogCapture : ILoggerProvider
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel is >= LogLevel.Warning and not LogLevel.None;
+        private readonly bool _controlPlane = category.Contains(ControlPlaneCategory, StringComparison.Ordinal);
+
+        public bool IsEnabled(LogLevel logLevel) =>
+            logLevel is >= LogLevel.Warning and not LogLevel.None
+            || (_controlPlane && logLevel is LogLevel.Information);
 
         public void Log<TState>(
             LogLevel logLevel,
@@ -41,9 +56,20 @@ internal sealed class LogCapture : ILoggerProvider
             Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (IsEnabled(logLevel))
+            if (!IsEnabled(logLevel))
             {
-                capture.Add($"{logLevel} {category}: {formatter(state, exception)} {exception}");
+                return;
+            }
+
+            var entry = $"{DateTime.UtcNow:HH:mm:ss.fff} {logLevel} {category}: {formatter(state, exception)} {exception}";
+            if (logLevel >= LogLevel.Warning)
+            {
+                Add(capture._entries, Capacity, entry);
+            }
+
+            if (_controlPlane)
+            {
+                Add(capture._controlPlane, ControlPlaneCapacity, entry);
             }
         }
     }
