@@ -130,13 +130,17 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
 
         _forwarders.CutOff(instance.Name);
         Note($"crash of instance '{instance.Name}': forwarder cut");
+        Note($"probe right after the cut: {await _forwarders.ProbeAsync(instance.Name)}");
         if (_externalConnection is not null)
         {
-            // A session that the server redirected past the forwarder is ended on the server.
+            // A session that the server redirected past the forwarder is ended on the server. The
+            // product suffixes the application name for its own connections, e.g. ' (mcptasks-heartbeat)'.
             try
             {
                 Note($"KILL of sessions of '{ApplicationName(instance)}': " + await KillSessionsAsync(
-                    AdministratorString(_externalDatabase), "program_name = @name", ApplicationName(instance), cancellationToken));
+                    AdministratorString(_externalDatabase),
+                    "(program_name = @name OR program_name LIKE @pattern ESCAPE N'\\')",
+                    ApplicationName(instance), cancellationToken));
             }
             catch (SqlException error)
             {
@@ -158,6 +162,13 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         foreach (var note in _notes)
         {
             text.Append("  ").AppendLine(note);
+        }
+
+        text.AppendLine().AppendLine("-- TCP forwarders");
+        text.AppendLine(_forwarders.Describe());
+        foreach (var name in _forwarders.Names())
+        {
+            text.Append("  probe now of '").Append(name).Append("': ").AppendLine(await _forwarders.ProbeAsync(name));
         }
 
         try
@@ -183,6 +194,17 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
                 LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
                 WHERE s.is_user_process = 1 AND (s.login_name = N'{ApplicationLogin}' OR s.program_name LIKE N'mcptasks-conformance-%')
                 ORDER BY s.program_name, s.session_id;
+                """,
+                cancellationToken);
+            await DumpAsync(
+                text, sql, "connections of those sessions (dm_exec_connections)",
+                $"""
+                SELECT c.session_id, s.program_name, c.client_net_address, c.local_net_address, c.local_tcp_port,
+                       c.client_tcp_port, c.connect_time, c.net_transport, c.protocol_type
+                FROM sys.dm_exec_connections c
+                JOIN sys.dm_exec_sessions s ON s.session_id = c.session_id
+                WHERE s.is_user_process = 1 AND (s.login_name = N'{ApplicationLogin}' OR s.program_name LIKE N'mcptasks-conformance-%')
+                ORDER BY s.program_name, c.session_id;
                 """,
                 cancellationToken);
             await DumpAsync(
@@ -430,6 +452,11 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
             if (name is not null)
             {
                 query.Parameters.AddWithValue("@name", name);
+                var escaped = name.Replace("\\", "\\\\", StringComparison.Ordinal)
+                    .Replace("%", "\\%", StringComparison.Ordinal)
+                    .Replace("_", "\\_", StringComparison.Ordinal)
+                    .Replace("[", "\\[", StringComparison.Ordinal);
+                query.Parameters.AddWithValue("@pattern", escaped + " (%");
             }
 
             await using var reader = await query.ExecuteReaderAsync(cancellationToken);

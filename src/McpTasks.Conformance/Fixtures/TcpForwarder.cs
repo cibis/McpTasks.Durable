@@ -14,6 +14,7 @@ internal sealed class TcpForwarder : IDisposable
     private readonly string _targetHost;
     private readonly int _targetPort;
     private bool _closed;
+    private int _accepted;
 
     public TcpForwarder(string targetHost, int targetPort)
     {
@@ -25,6 +26,30 @@ internal sealed class TcpForwarder : IDisposable
     }
 
     public int Port { get; }
+
+    /// <summary>Whether the forwarder was disposed.</summary>
+    public bool IsClosed
+    {
+        get
+        {
+            lock (_connections)
+            {
+                return _closed;
+            }
+        }
+    }
+
+    /// <summary>The number of connections accepted so far, and the number open now.</summary>
+    public (int Accepted, int Open) Counts
+    {
+        get
+        {
+            lock (_connections)
+            {
+                return (_accepted, _connections.Count);
+            }
+        }
+    }
 
     public void Dispose()
     {
@@ -75,6 +100,11 @@ internal sealed class TcpForwarder : IDisposable
             catch (Exception error) when (error is SocketException or ObjectDisposedException or InvalidOperationException)
             {
                 return;
+            }
+
+            lock (_connections)
+            {
+                _accepted++;
             }
 
             _ = ForwardAsync(inbound);
