@@ -299,7 +299,8 @@ jobs:
           # 1.00 unless the repository deliberately raises it; the stage 2 estimate is 1.12 (CLD-017)
           BUDGET: ${{ vars.AZURE_BUDGET_USD || '1.00' }}
         run: |
-          $a = @('-Tier', $env:TIER)
-          if ($env:TIER -eq 'full') { $a += @('-Groups', $env:GROUPS_COUNT) }
-          if ($env:TIER -eq 'full' -and $env:STAGE2 -eq 'true') { $a += '-Stage2' }
+          # a hashtable: splatting an array binds its items positionally, so '-Tier' would become a value
+          $a = @{ Tier = $env:TIER }
+          if ($env:TIER -eq 'full') { $a.Groups = [int]$env:GROUPS_COUNT }
+          if ($env:TIER -eq 'full' -and $env:STAGE2 -eq 'true') { $a.Stage2 = $true }
           ./eng/azure/Get-RunCostEstimate.ps1 @a -BudgetUsd ([double]::Parse($env:BUDGET, [Globalization.CultureInfo]::InvariantCulture))

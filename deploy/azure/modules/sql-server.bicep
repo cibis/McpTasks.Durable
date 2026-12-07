@@ -32,7 +32,17 @@ resource server 'Microsoft.Sql/servers@2023-08-01-preview' = {
   }
 }
 
-resource runnerRule 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (!empty(runnerIp)) {
+// Proxy: every connection goes through the gateway, never redirected to the worker node, so a cut local
+// forwarder or a KILL of sessions really ends a client's connection (the crash tests of the conformance suite).
+resource connectionPolicy 'Microsoft.Sql/servers/connectionPolicies@2023-08-01-preview' = {
+  parent: server
+  name: 'default'
+  properties: {
+    connectionType: 'Proxy'
+  }
+}
+
+resource runnerRule'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (!empty(runnerIp)) {
   parent: server
   name: 'runner-initial'
   properties: {

@@ -82,6 +82,22 @@ Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 for stage 2 at the default
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2 -BudgetUsd 1.15
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 with a deliberately raised budget'
 
+Write-Host '== splatting in the workflows'
+$wfText = (Get-ChildItem (Join-Path $repo '.github/workflows') -Filter *.yml | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+Assert-True ($wfText -notmatch '=\s*@\(\s*''-[A-Za-z]') 'no workflow builds an array of -Param strings (an array splat binds positionally)'
+Assert-True ($wfText -match '\$a\s*=\s*@\{\s*Tier\s*=' -and $wfText -match '\$a\.Groups\s*=\s*\[int\]' -and $wfText -match '\$a\.Stage2\s*=\s*\$true') 'the cost estimate step splats a hashtable'
+$splat = @{ Tier = 'full'; Groups = [int]'4'; Stage2 = $true }
+$splatOut = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splat -BudgetUsd 1.15 *>&1 | Out-String
+Assert-True ($splatOut -notmatch 'Cannot validate argument' -and $splatOut -match '1\.1') 'the hashtable shape binds Tier, Groups and Stage2 in Get-RunCostEstimate.ps1'
+$splatF = @{ Tier = 'fast' }
+$splatFast = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splatF *>&1 | Out-String
+Assert-True ($splatFast -notmatch 'Cannot validate argument') 'the fast tier binds with a hashtable'
+
+Write-Host '== SQL server connection policy (CLD-002)'
+$sqlBicep = Read-Text 'deploy/azure/modules/sql-server.bicep'
+Assert-True ($sqlBicep -match "Microsoft\.Sql/servers/connectionPolicies@") 'sql-server.bicep declares the connection policy resource'
+Assert-True ($sqlBicep -match "name:\s*'default'" -and $sqlBicep -match "connectionType:\s*'Proxy'") 'the connection policy is default with connectionType Proxy'
+
 Write-Host '== key vault cost (CLD-017)'
 $kvLine = @($st2.Lines | Where-Object { $_.Item -like 'key vault*' })
 Assert-True ($kvLine.Count -eq 1 -and [math]::Abs($kvLine[0].Usd - 0.03) -lt 0.0001) 'stage 2 estimate shows the Key Vault: 10 000 operations = 0.03 USD'
