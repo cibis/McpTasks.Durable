@@ -28,6 +28,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     private const string ApplicationLogin = "mcptasks_service";
     private const string ExternalVariable = "MCPTASKS_SQLSERVER_CONNECTION";
     private const int AzureSqlDatabaseEdition = 5;
+    private const string TraceVariable = "MCPTASKS_SQLCLIENT_TRACE";
 
     // One database per process in external mode: fixtures wait for each other (CNF-013).
     private static readonly SemaphoreSlim ExternalTurn = new(1, 1);
@@ -43,6 +44,8 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     private MsSqlContainer? _container;
     private bool _holdsTurn;
     private bool _azure;
+    private SqlClientTrace? _trace;
+    private DateTime? _cutAt;
     private string _externalHost = string.Empty;
     private int _externalPort;
     private string _externalDatabase = string.Empty;
@@ -58,6 +61,13 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     {
         await base.InitializeAsync();
         var cancellationToken = TestContext.Current.CancellationToken;
+
+        // Created before any host starts. Failure diagnostics only; MCPTASKS_SQLCLIENT_TRACE=1 turns it on
+        // for any database, so that it can be exercised without Azure.
+        if (_externalConnection is not null || Environment.GetEnvironmentVariable(TraceVariable) == "1")
+        {
+            _trace ??= new SqlClientTrace();
+        }
 
         if (_externalConnection is not null)
         {
@@ -104,6 +114,8 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     {
         _forwarders.CloseAll();
         _notes.Clear();
+        _cutAt = null;
+        _trace?.Reset();
 
         if (_externalConnection is not null)
         {
@@ -128,6 +140,8 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     {
         ArgumentNullException.ThrowIfNull(instance);
 
+        _cutAt ??= DateTime.UtcNow;
+        _trace?.MarkCut();
         _forwarders.CutOff(instance.Name);
         Note($"crash of instance '{instance.Name}': forwarder cut");
         Note($"probe right after the cut: {await _forwarders.ProbeAsync(instance.Name)}");
@@ -198,7 +212,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
             await DumpAsync(
                 text, sql, "sessions of the application login, with blocking info",
                 $"""
-                SELECT s.session_id, s.program_name, s.status, s.login_time, s.last_request_start_time,
+                SELECT s.session_id, s.program_name, s.login_name, s.original_login_name, s.status, s.login_time, s.last_request_start_time,
                        s.last_request_end_time, s.open_transaction_count, r.status AS request_status,
                        r.command, r.wait_type, r.wait_time, r.blocking_session_id
                 FROM sys.dm_exec_sessions s
@@ -228,6 +242,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
             text.Append("(administrator connection failed: ").Append(error.Message).AppendLine(")");
         }
 
+        DescribeSqlClientTrace(text);
         return text.ToString();
     }
 
@@ -235,6 +250,8 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     public override async ValueTask DisposeAsync()
     {
         _forwarders.CloseAll();
+        _trace?.Dispose();
+        _trace = null;
         if (_container is not null)
         {
             await _container.DisposeAsync();
@@ -260,7 +277,10 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         {
             var port = _forwarders.PortFor(instance.Name, _externalHost, _externalPort);
             Note($"host of instance '{instance.Name}' configured (ConfigureProvider): forwarder port {port}");
-            UseProvider(options, ExternalInstanceString(port, instance));
+            var connection = ExternalInstanceString(port, instance);
+            var parsed = new SqlConnectionStringBuilder(connection);
+            Note($"connection string of instance '{instance.Name}': Data Source='{parsed.DataSource}', Application Name='{parsed.ApplicationName}', User ID='{parsed.UserID}'");
+            UseProvider(options, connection);
             return;
         }
 
@@ -573,6 +593,54 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         if (lines.Count == 0)
         {
             text.AppendLine("  (no matching connections)");
+        }
+    }
+
+    private void DescribeSqlClientTrace(StringBuilder text)
+    {
+        if (_trace is null)
+        {
+            return;
+        }
+
+        text.AppendLine().Append("-- SqlClient event trace; sources enabled: ").AppendLine(_trace.EnabledSources);
+        text.AppendLine("  pinned: every entry from 3 s before to 10 s after the first crash cut (up to 400 lines)");
+        var ports = _forwarders.Ports().Select(p => p.Port.ToString(CultureInfo.InvariantCulture)).ToArray();
+        string[] words = ["127.0.0.1,", "redirect", "routing", "reconnect", "retry"];
+        bool Interesting(string line) =>
+            words.Any(word => line.Contains(word, StringComparison.OrdinalIgnoreCase))
+            || ports.Any(port => line.Contains(port, StringComparison.Ordinal));
+
+        // The pinned window can hold more than 400 entries; then the connection-related ones come first.
+        var allPinned = _trace.Pinned(int.MaxValue);
+        var pinned = allPinned.Count <= 400
+            ? allPinned
+            : [.. allPinned.Where(entry => Interesting(entry.Text) || entry.Text.Contains("Login", StringComparison.Ordinal)
+                || entry.Text.Contains("ProcessSNIError", StringComparison.Ordinal)).Take(400)];
+        text.AppendLine(string.Create(CultureInfo.InvariantCulture, $"  ({allPinned.Count} pinned in all; {(allPinned.Count <= 400 ? "all shown" : "over 400, so only connection-related ones are shown")})"));
+        foreach (var entry in pinned)
+        {
+            text.AppendLine(SqlClientTrace.Format(entry));
+        }
+
+        if (pinned.Count == 0)
+        {
+            text.AppendLine("  (nothing pinned: no crash cut yet, or no event in the window)");
+        }
+
+        foreach (var sni in new[] { false, true })
+        {
+            text.AppendLine().AppendLine(sni ? "-- last 20 of the SNI ring" : "-- last 20 of the main SqlClient ring");
+            foreach (var entry in _trace.Ring(sni, 20))
+            {
+                text.AppendLine(SqlClientTrace.Format(entry));
+            }
+        }
+
+        text.AppendLine().AppendLine("-- SqlClient event trace: whole ring, entries naming 127.0.0.1, a forwarder port, redirect, routing, reconnect or retry (up to 200)");
+        foreach (var entry in _trace.Matching(Interesting, 200))
+        {
+            text.AppendLine(SqlClientTrace.Format(entry));
         }
     }
 
