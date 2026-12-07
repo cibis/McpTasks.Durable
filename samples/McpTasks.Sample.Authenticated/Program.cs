@@ -140,6 +140,10 @@ var metadata = new Dictionary<string, object>
     ["authorization_servers"] = new[] { settings.Authority },
     ["bearer_methods_supported"] = new[] { "header" },
 };
+if (settings.Scopes.Count > 0)
+{
+    metadata["scopes_supported"] = settings.Scopes.ToArray(); // REF-039
+}
 app.MapGet("/.well-known/oauth-protected-resource", () => Results.Json(metadata)).AllowAnonymous();
 
 app.MapMcp("/mcp").RequireAuthorization();
@@ -198,9 +202,10 @@ static void ConfigureBearer(JwtBearerOptions options, AuthenticationSettings set
         {
             // REF-018: 401 with the metadata URL; error="invalid_token" only for a token that was presented.
             context.HandleResponse();
+            var scope = settings.Scopes.Count > 0 ? $", scope=\"{string.Join(' ', settings.Scopes)}\"" : string.Empty; // REF-039
             var challenge = context.AuthenticateFailure is null
-                ? $"Bearer resource_metadata=\"{settings.MetadataUrl}\""
-                : $"Bearer error=\"invalid_token\", resource_metadata=\"{settings.MetadataUrl}\"";
+                ? $"Bearer resource_metadata=\"{settings.MetadataUrl}\"{scope}"
+                : $"Bearer error=\"invalid_token\", resource_metadata=\"{settings.MetadataUrl}\"{scope}";
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers.WWWAuthenticate = challenge;
             return Task.CompletedTask;

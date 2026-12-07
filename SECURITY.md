@@ -2,14 +2,16 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report privately through the repository's confidential
-issue feature or by email to the maintainers (address to be published with the first release).
-We aim to acknowledge within 3 working days.
+Please do not open a public issue. Report privately: on the repository page open the **Security**
+tab and choose **Report a vulnerability** (GitHub private vulnerability reporting). Only the
+maintainers can see the report. We aim to acknowledge within 3 working days.
 
 ## Scope notes
 
-- Queued requests are stored encrypted with ASP.NET Core Data Protection. Every instance must
-  share one key ring; the reference deployments keep it in the task database.
+- Queued requests are stored as plain JSON unless you protect them: call `o.UseDataProtection()` or
+  register an `IMcpTaskRequestProtector` (see [docs/guides/data-protection.md](docs/guides/data-protection.md) and
+  [DD-12](docs/decisions/DD-12-optional-request-protection-and-owner-options.md)). With Data Protection,
+  every instance must share one key ring; the reference deployments keep it in the task database.
 - Task reads are owner-scoped. Another owner's task returns the same "not found" as a
   missing task.
 - Tools that call payment or messaging APIs must pass their own idempotency keys: a fenced

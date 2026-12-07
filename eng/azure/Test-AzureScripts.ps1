@@ -215,10 +215,11 @@ Assert-True ($out -match 'federated-credential create' -and $out -match 'role as
 Assert-True ($out -notmatch 'must not be called') 'dry run calls no az command'
 Assert-True ($out -match '--condition' -and $out -match 'roleAssignments/write' -and $out -match 'ServicePrincipal' -and $out -match 'Key Vault Crypto Service Encryption User') 'dry run shows the role assignment condition (CLD-044)'
 $init = Read-Text 'eng/azure/Initialize-AzureCi.ps1'
-Assert-True ($init -match "'--condition', \`$condition, '--condition-version', '2\.0'") 'the role assignment is created only with the condition'
+Assert-True ($init -match "--condition \`$condition --condition-version 2\.0") 'the role assignment is created only with the condition'
 $iCreate = $init.IndexOf("'role', 'definition', 'create'"); $iList = $init.IndexOf("'role', 'assignment', 'list'")
 Assert-True ($iCreate -ge 0 -and $iList -gt $iCreate -and $init -match 'if \(-not \$roleExists\)') 'the role definition is created before the first lookup of an assignment by role name, which az fails on when the role is missing (CLD-011)'
 Assert-True ($init -notmatch "'(Owner|User Access Administrator|Role Based Access Control Administrator)'") 'the CI identity never gets Owner, User Access Administrator or RBAC Administrator'
+Assert-True ($init -match '\$maxAttempts = 6' -and $init -match 'attempt -le \$maxAttempts' -and $init -match 'RoleDefinitionDoesNotExist' -and $init -match 'Start-Sleep -Seconds 15') 'the role assignment is retried only for the propagation error, bounded to 6 attempts 15 s apart (CLD-011)'
 Write-Host '== role assignment condition (CLD-044)'
 $cond = New-RoleAssignmentCondition 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
 Assert-True (([regex]::Matches($cond, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')).Count -eq 2) 'the condition names the one role ID twice (write request, delete resource)'

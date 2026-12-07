@@ -54,7 +54,7 @@ scenarios; the authenticated sample in Azure. Kubernetes is not supported (DD-11
 
 ## Not verified
 
-- The GitHub workflows and the release pipeline have not run on a hosted runner; nothing is published.
+- The Azure test tiers and the release pipeline have not run on a hosted runner (the `pr` workflow has); nothing is published to NuGet.
 - Microsoft Entra ID as the identity provider, including whether it accepts the MCP Inspector's login request.
 - Azure SQL Managed Instance; PgBouncer; soak, envelope and cleaner catch-up tests; availability-group failover;
   stdio, stateful HTTP and older clients beyond the tests; a second schema version; Linux and macOS.

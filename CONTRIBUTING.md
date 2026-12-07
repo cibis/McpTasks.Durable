@@ -1,12 +1,30 @@
 # Contributing
 
+Thank you for helping.
+
+## Your first contribution
+
+1. For anything larger than a typo, open an issue first so we can agree on the approach.
+2. **Fork** the repository (button at the top right of the GitHub page), clone your fork, and create a
+   branch: `git switch -c fix/short-description`.
+3. Make one focused change. Run the checks below and enable the commit hook once per clone
+   (`git config core.hooksPath .githooks`, see Credentials).
+4. Push the branch to your fork and open a **pull request** against `main`.
+5. A maintainer approves the automatic checks to run on your first pull request, reviews it, and merges it
+   (squash merge: you stay the author). Push more commits to the same branch to answer review comments.
+
+By contributing you agree that your contribution is licensed under the repository's MIT licence. Only submit
+work that is your own or that you may release under it.
+
+Report security problems privately, never in an issue: see [SECURITY.md](SECURITY.md).
+
 ## Before you start
 
 1. Read [docs/README.md](docs/README.md) to find the part of the design you are touching.
 2. Find the module that owns the code. Module boundaries and owners are listed in
    [docs/contracts.md](docs/contracts.md) and `.claude/modules.json`.
 3. Behaviour is defined by the module spec in `docs/specs/`. If your change alters behaviour,
-   change the spec in the same merge request.
+   change the spec in the same pull request.
 
 ## Rules that reviewers check
 
@@ -49,11 +67,13 @@ section "Credentials".
 If a credential was committed or pushed, treat it as leaked: **revoke or rotate it first**, then remove it;
 rewriting history alone does not un-leak it.
 
-## Commits and merge requests
+## Commits and pull requests
 
 - Conventional, imperative commit subjects (`storage: add finished-task cache bounds`).
-- One module per merge request where possible; the prefix is the module scope id.
-- CI (`pr.yml`) runs the fast subset on every pull request; the release pipeline runs the full non-system tests on both PostgreSQL and SQL Server. The workflows exist but have not run yet (no repository).
+- One module per pull request where possible; the prefix is the module scope id.
+- CI (`pr.yml`) runs three checks on every pull request (`secret-scan`, `script-self-tests`, `local-fast`); all
+  must pass and the branch must be up to date with `main` before merging. The release pipeline runs the full
+  non-system tests on both PostgreSQL and SQL Server.
 
 ## Working with Claude Code
 
