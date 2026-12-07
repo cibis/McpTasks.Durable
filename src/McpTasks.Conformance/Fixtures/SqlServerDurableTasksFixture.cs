@@ -158,6 +158,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
     public override async ValueTask<string> DescribeStateAsync(CancellationToken cancellationToken)
     {
         var text = new StringBuilder();
+        text.AppendLine(string.Create(CultureInfo.InvariantCulture, $"Runner UTC time: {DateTime.UtcNow:HH:mm:ss.fff}Z"));
         text.AppendLine("Fixture notes:");
         foreach (var note in _notes)
         {
@@ -169,6 +170,16 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         foreach (var name in _forwarders.Names())
         {
             text.Append("  probe now of '").Append(name).Append("': ").AppendLine(await _forwarders.ProbeAsync(name));
+        }
+
+        text.AppendLine().AppendLine("-- TCP table of this process (forwarder ports, database port, database host)");
+        try
+        {
+            DescribeTcpTable(text);
+        }
+        catch (Exception error) when (error is System.Net.NetworkInformation.NetworkInformationException or System.Net.Sockets.SocketException or InvalidOperationException)
+        {
+            text.Append("(TCP table failed: ").Append(error.Message).AppendLine(")");
         }
 
         try
@@ -248,12 +259,14 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         if (_externalConnection is not null)
         {
             var port = _forwarders.PortFor(instance.Name, _externalHost, _externalPort);
+            Note($"host of instance '{instance.Name}' configured (ConfigureProvider): forwarder port {port}");
             UseProvider(options, ExternalInstanceString(port, instance));
             return;
         }
 
         var containerPort = _forwarders.PortFor(
             instance.Name, Container.Hostname, Container.GetMappedPublicPort(MsSqlBuilder.MsSqlPort));
+        Note($"host of instance '{instance.Name}' configured (ConfigureProvider): forwarder port {containerPort}");
         UseProvider(options, ConnectionString("127.0.0.1", containerPort, ApplicationLogin));
     }
 
@@ -491,6 +504,77 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         ? AdministratorString(_externalDatabase)
         : ConnectionString(
             Container.Hostname, Container.GetMappedPublicPort(MsSqlBuilder.MsSqlPort), MsSqlBuilder.DefaultUsername);
+
+    private void DescribeTcpTable(StringBuilder text)
+    {
+        var host = _externalConnection is not null ? _externalHost : _container?.Hostname ?? string.Empty;
+        var databasePort = _externalConnection is not null
+            ? _externalPort
+            : _container?.GetMappedPublicPort(MsSqlBuilder.MsSqlPort) ?? 0;
+        var databaseAddresses = new HashSet<System.Net.IPAddress>();
+        if (host.Length > 0)
+        {
+            try
+            {
+                foreach (var address in System.Net.Dns.GetHostAddresses(host))
+                {
+                    databaseAddresses.Add(address);
+                }
+            }
+            catch (System.Net.Sockets.SocketException error)
+            {
+                text.Append("  (cannot resolve '").Append(host).Append("': ").Append(error.SocketErrorCode).AppendLine(")");
+            }
+        }
+
+        text.Append("  database host '").Append(host).Append("' -> ").Append(string.Join(", ", databaseAddresses))
+            .Append(", database port ").Append(databasePort).AppendLine();
+
+        var forwarderPorts = _forwarders.Ports().ToDictionary(p => p.Port, p => p.Name);
+        var lines = new List<string>();
+        foreach (var connection in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections())
+        {
+            var local = connection.LocalEndPoint;
+            var remote = connection.RemoteEndPoint;
+            var loopback = System.Net.IPAddress.IsLoopback(local.Address) && System.Net.IPAddress.IsLoopback(remote.Address);
+            var notes = new List<string>();
+
+            // Client side: the instance's connection to the forwarder (remote is the forwarder port).
+            if (loopback && forwarderPorts.TryGetValue(remote.Port, out var clientOf))
+            {
+                notes.Add($"CLIENT side of forwarder '{clientOf}' (instance -> forwarder)");
+            }
+
+            // Accepted side: the forwarder's end of that same connection (local is the forwarder port).
+            if (loopback && forwarderPorts.TryGetValue(local.Port, out var acceptedBy))
+            {
+                notes.Add($"ACCEPTED side of forwarder '{acceptedBy}' (forwarder end)");
+            }
+
+            // Upstream side: a connection to the database, from the forwarder or from anyone in this process.
+            if (remote.Port == databasePort || remote.Port == 1433 || remote.Port is >= 11000 and <= 11999
+                || databaseAddresses.Contains(remote.Address))
+            {
+                notes.Add("UPSTREAM side (process -> database; forwarder upstream or a direct connection)");
+            }
+
+            if (notes.Count > 0)
+            {
+                lines.Add($"  {local} -> {remote} {connection.State}: {string.Join("; ", notes)}");
+            }
+        }
+
+        lines.Sort(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            text.AppendLine(line);
+        }
+
+        if (lines.Count == 0)
+        {
+            text.AppendLine("  (no matching connections)");
+        }
+    }
 
     private void Note(string text) =>
         _notes.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{DateTime.UtcNow:HH:mm:ss.fff}Z {text}"));
