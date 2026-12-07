@@ -112,30 +112,35 @@ try {
     $condition = New-RoleAssignmentCondition $delegatedRoleId
     Write-Host "Role assignment condition (the CI identity may write role assignments only for the built-in role '$delegatedRoleName', only for service principals, and delete only those):"
     Write-Host "  $condition"
-    $existing = Invoke-Az -DryRun:$dry -Arguments @('role', 'assignment', 'list', '--assignee', $appId,
-        '--role', $RoleName, '--scope', $scope, '--query', '[0].{id:id,condition:condition}', '--output', 'json')
-    if (-not $dry -and $existing) {
-        $ex = ($existing -join "`n") | ConvertFrom-Json
-        if ($ex -and $ex.id -and $ex.condition -ne $condition) {
-            Write-Host 'Removing the existing assignment without the required condition; it is recreated below.'
-            Invoke-Az -Arguments @('role', 'assignment', 'delete', '--ids', $ex.id) | Out-Null
-        }
-    }
     $roleTemplate = Get-Content (Join-Path $repoRoot 'deploy/azure/foundation/role-definition.json') -Raw
     $roleJson = $roleTemplate.Replace('/subscriptions/<subscription-id>', $scope)
     $roleFile = Join-Path $tmp 'role.json'
     $roleExists = Invoke-Az -DryRun:$dry -Arguments @('role', 'definition', 'list', '--name', $RoleName,
         '--scope', $scope, '--query', '[0].name', '--output', 'tsv')
+    # `az role assignment list --role <name>` fails when the role does not exist, so the role is created FIRST when it
+    # is missing (then no assignment can exist). When it exists, an assignment lacking the condition is removed
+    # BEFORE the definition is updated.
     if ($dry) {
-        Write-Host '[dry-run] az role definition create --role-definition <role.json from deploy/azure/foundation/role-definition.json>  (update instead if it exists)'
+        Write-Host '[dry-run] az role definition create --role-definition <role.json from deploy/azure/foundation/role-definition.json>  (only if it does not exist yet)'
+        Write-Host "[dry-run] az role assignment list --assignee $appId --role '$RoleName' --scope $scope  (only if the role exists; an assignment without the required condition is deleted)"
+        Write-Host '[dry-run] az role definition update --role-definition <role.json>  (if it exists)'
     }
     else {
         Set-Content -Path $roleFile -Value $roleJson -Encoding ascii
-        if ($roleExists) {
-            Invoke-Az -Arguments @('role', 'definition', 'update', '--role-definition', $roleFile) | Out-Null
+        if (-not $roleExists) {
+            Invoke-Az -Arguments @('role', 'definition', 'create', '--role-definition', $roleFile) | Out-Null
         }
         else {
-            Invoke-Az -Arguments @('role', 'definition', 'create', '--role-definition', $roleFile) | Out-Null
+            $existing = Invoke-Az -Arguments @('role', 'assignment', 'list', '--assignee', $appId,
+                '--role', $RoleName, '--scope', $scope, '--query', '[0].{id:id,condition:condition}', '--output', 'json')
+            if ($existing) {
+                $ex = ($existing -join "`n") | ConvertFrom-Json
+                if ($ex -and $ex.id -and $ex.condition -ne $condition) {
+                    Write-Host 'Removing the existing assignment without the required condition; it is recreated below.'
+                    Invoke-Az -Arguments @('role', 'assignment', 'delete', '--ids', $ex.id) | Out-Null
+                }
+            }
+            Invoke-Az -Arguments @('role', 'definition', 'update', '--role-definition', $roleFile) | Out-Null
         }
     }
     $assigned = Invoke-Az -DryRun:$dry -Arguments @('role', 'assignment', 'list', '--assignee', $appId,
