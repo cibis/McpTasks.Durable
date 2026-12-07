@@ -149,11 +149,28 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         {
             // A session that the server redirected past the forwarder is ended on the server. The
             // product suffixes the application name for its own connections, e.g. ' (mcptasks-heartbeat)'.
+            // First the instance's database user goes, so that no new login of it succeeds, even one that
+            // the client reroutes to another forwarder; EnsureInstanceUser recreates it for the next test.
+            var user = InstanceUser(instance);
+            try
+            {
+                await RunAsync(
+                    AdministratorString(_externalDatabase),
+                    $"IF DATABASE_PRINCIPAL_ID(N'{user}') IS NOT NULL DROP USER {user};",
+                    cancellationToken);
+                Note($"dropped database user '{user}' of instance '{instance.Name}': new logins of it fail");
+            }
+            catch (SqlException error)
+            {
+                Note($"DROP USER '{user}' failed: {error.Message}");
+                throw;
+            }
+
             try
             {
                 Note($"KILL of sessions of '{ApplicationName(instance)}': " + await KillSessionsAsync(
                     AdministratorString(_externalDatabase),
-                    "(program_name = @name OR program_name LIKE @pattern ESCAPE N'\\')",
+                    $"(program_name = @name OR program_name LIKE @pattern ESCAPE N'\\' OR login_name = N'{user}')",
                     ApplicationName(instance), cancellationToken));
             }
             catch (SqlException error)
@@ -217,7 +234,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
                        r.command, r.wait_type, r.wait_time, r.blocking_session_id
                 FROM sys.dm_exec_sessions s
                 LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
-                WHERE s.is_user_process = 1 AND (s.login_name = N'{ApplicationLogin}' OR s.program_name LIKE N'mcptasks-conformance-%')
+                WHERE s.is_user_process = 1 AND (s.login_name LIKE N'{ApplicationLogin}%' OR s.program_name LIKE N'mcptasks-conformance-%')
                 ORDER BY s.program_name, s.session_id;
                 """,
                 cancellationToken);
@@ -228,7 +245,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
                        c.client_tcp_port, c.connect_time, c.net_transport, c.protocol_type
                 FROM sys.dm_exec_connections c
                 JOIN sys.dm_exec_sessions s ON s.session_id = c.session_id
-                WHERE s.is_user_process = 1 AND (s.login_name = N'{ApplicationLogin}' OR s.program_name LIKE N'mcptasks-conformance-%')
+                WHERE s.is_user_process = 1 AND (s.login_name LIKE N'{ApplicationLogin}%' OR s.program_name LIKE N'mcptasks-conformance-%')
                 ORDER BY s.program_name, c.session_id;
                 """,
                 cancellationToken);
@@ -275,9 +292,15 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
 
         if (_externalConnection is not null)
         {
-            var port = _forwarders.PortFor(instance.Name, _externalHost, _externalPort);
-            Note($"host of instance '{instance.Name}' configured (ConfigureProvider): forwarder port {port}");
-            var connection = ExternalInstanceString(port, instance);
+            // Its own loopback address: SqlClient caches DNS by host name only, so with a shared
+            // 127.0.0.1 a login of a cut-off instance was retried on the other instance's port.
+            var forwarder = _forwarders.ForwarderFor(instance.Name, _externalHost, _externalPort, ownAddress: true);
+            var userName = InstanceUser(instance);
+            EnsureInstanceUser(userName);
+            Note($"host of instance '{instance.Name}' configured (ConfigureProvider): host {forwarder.Address}, forwarder port {forwarder.Port}, "
+                + $"database user '{userName}'"
+                + (forwarder.FellBack ? " (NOTE: the own loopback address could not be bound; fell back to 127.0.0.1, so the DNS cache can collide)" : string.Empty));
+            var connection = ExternalInstanceString(forwarder, userName, instance);
             var parsed = new SqlConnectionStringBuilder(connection);
             Note($"connection string of instance '{instance.Name}': Data Source='{parsed.DataSource}', Application Name='{parsed.ApplicationName}', User ID='{parsed.UserID}'");
             UseProvider(options, connection);
@@ -286,7 +309,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
 
         var containerPort = _forwarders.PortFor(
             instance.Name, Container.Hostname, Container.GetMappedPublicPort(MsSqlBuilder.MsSqlPort));
-        Note($"host of instance '{instance.Name}' configured (ConfigureProvider): forwarder port {containerPort}");
+        Note($"host of instance '{instance.Name}' configured (ConfigureProvider): host 127.0.0.1, forwarder port {containerPort}, database user '{ApplicationLogin}' (container: shared)");
         UseProvider(options, ConnectionString("127.0.0.1", containerPort, ApplicationLogin));
     }
 
@@ -332,7 +355,9 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
             DROP SCHEMA mcptasks;
         END;
 
-        IF DATABASE_PRINCIPAL_ID(N'mcptasks_service') IS NOT NULL DROP USER mcptasks_service;
+        SET @sql = (SELECT STRING_AGG(CAST(N'DROP USER ' + QUOTENAME(name) + N';' AS nvarchar(max)), N' ')
+            FROM sys.database_principals WHERE name LIKE N'mcptasks_service%' AND type IN ('S', 'U'));
+        IF @sql IS NOT NULL EXEC (@sql);
 
         IF DATABASE_PRINCIPAL_ID(N'mcptasks_app') IS NOT NULL
         BEGIN
@@ -370,14 +395,18 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
             == AzureSqlDatabaseEdition;
 
         // Reset first: sessions of an earlier run's application user go, then its objects.
-        await KillSessionsAsync(administrator, "login_name = N'" + ApplicationLogin + "'", null, cancellationToken);
+        await KillSessionsAsync(administrator, "login_name LIKE N'" + ApplicationLogin + "%'", null, cancellationToken);
         await RunAsync(administrator, ResetSchemaScript, cancellationToken);
         if (!_azure)
         {
             var master = AdministratorString("master");
             await RunAsync(
                 master,
-                $"IF SUSER_ID(N'{ApplicationLogin}') IS NOT NULL DROP LOGIN {ApplicationLogin};",
+                $"""
+                DECLARE @sql nvarchar(max) = (SELECT STRING_AGG(CAST(N'DROP LOGIN ' + QUOTENAME(name) + N';' AS nvarchar(max)), N' ')
+                    FROM sys.server_principals WHERE name LIKE N'{ApplicationLogin}%' AND type = 'S');
+                IF @sql IS NOT NULL EXEC (@sql);
+                """,
                 cancellationToken);
         }
 
@@ -386,36 +415,9 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         // Nothing else may use the database while migrate sets its options (SQL-011).
         await ApplySchemaAsync(options => UseProvider(options, administrator), cancellationToken);
 
-        if (_azure)
-        {
-            // No server logins: a contained user with a password. VIEW DATABASE STATE replaces
-            // VIEW SERVER STATE (SQL-010).
-            await RunAsync(
-                administrator,
-                $"""
-                CREATE USER {ApplicationLogin} WITH PASSWORD = '{_password}';
-                ALTER ROLE {ApplicationRole} ADD MEMBER {ApplicationLogin};
-                GRANT VIEW DATABASE STATE TO {ApplicationLogin};
-                """,
-                cancellationToken);
-        }
-        else
-        {
-            await RunAsync(
-                AdministratorString("master"),
-                $"""
-                CREATE LOGIN {ApplicationLogin} WITH PASSWORD = '{_password}';
-                GRANT VIEW SERVER STATE TO {ApplicationLogin};
-                """,
-                cancellationToken);
-            await RunAsync(
-                administrator,
-                $"""
-                CREATE USER {ApplicationLogin} FOR LOGIN {ApplicationLogin};
-                ALTER ROLE {ApplicationRole} ADD MEMBER {ApplicationLogin};
-                """,
-                cancellationToken);
-        }
+        // The application users are created per instance, when an instance is configured
+        // (EnsureInstanceUser): contained users with a password on Azure SQL Database (VIEW DATABASE STATE
+        // replaces VIEW SERVER STATE, SQL-010), logins and users elsewhere.
     }
 
     // The given string, for the given database, for short administrative commands.
@@ -430,11 +432,52 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         return builder.ConnectionString;
     }
 
-    private string ExternalInstanceString(int port, ConformanceInstance instance)
+    // One database user (and, on a server, login) per instance, so that a login of a crashed instance
+    // fails at the database even if the client reroutes it to another instance's forwarder.
+    private static string InstanceUser(ConformanceInstance instance) =>
+        ApplicationLogin + "_" + string.Concat(instance.Name.Select(c => char.IsAsciiLetterOrDigit(c) ? char.ToLowerInvariant(c) : '_'));
+
+    // Creates the instance's user if it does not exist (a crashed instance's user was dropped). Same
+    // permissions as the former shared user: role mcptasks_app and the diagnostics permission (SQL-010).
+    private void EnsureInstanceUser(string user)
+    {
+        if (!_azure)
+        {
+            RunSync(
+                AdministratorString("master"),
+                $"""
+                IF SUSER_ID(N'{user}') IS NULL CREATE LOGIN {user} WITH PASSWORD = '{_password}';
+                GRANT VIEW SERVER STATE TO {user};
+                """);
+        }
+
+        RunSync(
+            AdministratorString(_externalDatabase),
+            _azure
+                ? $"""
+                  IF DATABASE_PRINCIPAL_ID(N'{user}') IS NULL CREATE USER {user} WITH PASSWORD = '{_password}';
+                  ALTER ROLE {ApplicationRole} ADD MEMBER {user};
+                  GRANT VIEW DATABASE STATE TO {user};
+                  """
+                : $"""
+                  IF DATABASE_PRINCIPAL_ID(N'{user}') IS NULL CREATE USER {user} FOR LOGIN {user};
+                  ALTER ROLE {ApplicationRole} ADD MEMBER {user};
+                  """);
+    }
+
+    private static void RunSync(string connection, string script)
+    {
+        using var sql = new SqlConnection(connection);
+        sql.Open();
+        using var command = new SqlCommand(script, sql) { CommandTimeout = 120 };
+        command.ExecuteNonQuery();
+    }
+
+    private string ExternalInstanceString(TcpForwarder forwarder, string userName, ConformanceInstance instance)
     {
         var builder = new SqlConnectionStringBuilder(_externalConnection!)
         {
-            DataSource = "127.0.0.1," + port.ToString(CultureInfo.InvariantCulture),
+            DataSource = forwarder.Address + "," + forwarder.Port.ToString(CultureInfo.InvariantCulture),
             InitialCatalog = _externalDatabase,
             Password = _password,
             ApplicationName = ApplicationName(instance),
@@ -445,7 +488,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
 
         // The gateway of Azure SQL Database needs the server in the user name when it is reached by
         // address, and the certificate names the real host.
-        builder.UserID = _azure ? ApplicationLogin + "@" + _externalHost.Split('.')[0] : ApplicationLogin;
+        builder.UserID = _azure ? userName + "@" + _externalHost.Split('.')[0] : userName;
         if (string.IsNullOrEmpty(builder.HostNameInCertificate))
         {
             builder.HostNameInCertificate = _externalHost;
@@ -550,7 +593,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         text.Append("  database host '").Append(host).Append("' -> ").Append(string.Join(", ", databaseAddresses))
             .Append(", database port ").Append(databasePort).AppendLine();
 
-        var forwarderPorts = _forwarders.Ports().ToDictionary(p => p.Port, p => p.Name);
+        var forwarderPorts = _forwarders.Ports().GroupBy(p => p.Port).ToDictionary(g => g.Key, g => string.Join("/", g.Select(p => p.Name)));
         var lines = new List<string>();
         foreach (var connection in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections())
         {
@@ -606,7 +649,7 @@ public abstract class SqlServerDurableTasksFixture : DurableTasksFixture
         text.AppendLine().Append("-- SqlClient event trace; sources enabled: ").AppendLine(_trace.EnabledSources);
         text.AppendLine("  pinned: every entry from 3 s before to 10 s after the first crash cut (up to 400 lines)");
         var ports = _forwarders.Ports().Select(p => p.Port.ToString(CultureInfo.InvariantCulture)).ToArray();
-        string[] words = ["127.0.0.1,", "redirect", "routing", "reconnect", "retry"];
+        string[] words = ["127.0.0.", "redirect", "routing", "reconnect", "retry"];
         bool Interesting(string line) =>
             words.Any(word => line.Contains(word, StringComparison.OrdinalIgnoreCase))
             || ports.Any(port => line.Contains(port, StringComparison.Ordinal));

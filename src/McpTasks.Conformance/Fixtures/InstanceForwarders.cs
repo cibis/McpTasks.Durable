@@ -9,17 +9,38 @@ internal sealed class InstanceForwarders
     private readonly Dictionary<string, TcpForwarder> _forwarders = new(StringComparer.Ordinal);
 
     /// <summary>The local port this instance reaches the database through.</summary>
-    public int PortFor(string instanceName, string targetHost, int targetPort)
+    public int PortFor(string instanceName, string targetHost, int targetPort) =>
+        ForwarderFor(instanceName, targetHost, targetPort, ownAddress: false).Port;
+
+    /// <summary>
+    /// The forwarder of this instance. With <paramref name="ownAddress"/>, a new forwarder listens on its own
+    /// loopback address 127.0.0.n (n = 2, 3, ... the smallest not in use, so they are reused after
+    /// <see cref="CloseAll"/>), so that a client's per-host-name DNS cache entries of two instances differ.
+    /// </summary>
+    public TcpForwarder ForwarderFor(string instanceName, string targetHost, int targetPort, bool ownAddress)
     {
         lock (_forwarders)
         {
             if (!_forwarders.TryGetValue(instanceName, out var forwarder))
             {
-                forwarder = new TcpForwarder(targetHost, targetPort);
+                System.Net.IPAddress? address = null;
+                if (ownAddress)
+                {
+                    var used = _forwarders.Values.Select(f => f.Address.GetAddressBytes()[3]).ToHashSet();
+                    var n = 2;
+                    while (used.Contains((byte)n))
+                    {
+                        n++;
+                    }
+
+                    address = new System.Net.IPAddress([127, 0, 0, (byte)n]);
+                }
+
+                forwarder = new TcpForwarder(targetHost, targetPort, address);
                 _forwarders.Add(instanceName, forwarder);
             }
 
-            return forwarder.Port;
+            return forwarder;
         }
     }
 
@@ -38,7 +59,7 @@ internal sealed class InstanceForwarders
         forwarder.Dispose();
     }
 
-    /// <summary>Tries a TCP connection to the forwarder's port on 127.0.0.1 and says what happened.</summary>
+    /// <summary>Tries a TCP connection to the forwarder's address and port and says what happened.</summary>
     public async Task<string> ProbeAsync(string instanceName)
     {
         TcpForwarder? forwarder;
@@ -56,16 +77,16 @@ internal sealed class InstanceForwarders
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         try
         {
-            await client.ConnectAsync(System.Net.IPAddress.Loopback, forwarder.Port, timeout.Token);
-            return $"127.0.0.1:{forwarder.Port} CONNECTED (something still listens)";
+            await client.ConnectAsync(forwarder.Address, forwarder.Port, timeout.Token);
+            return $"{forwarder.Address}:{forwarder.Port} CONNECTED (something still listens)";
         }
         catch (System.Net.Sockets.SocketException error)
         {
-            return $"127.0.0.1:{forwarder.Port} refused/failed ({error.SocketErrorCode})";
+            return $"{forwarder.Address}:{forwarder.Port} refused/failed ({error.SocketErrorCode})";
         }
         catch (OperationCanceledException)
         {
-            return $"127.0.0.1:{forwarder.Port} timed out";
+            return $"{forwarder.Address}:{forwarder.Port} timed out";
         }
     }
 
@@ -95,7 +116,7 @@ internal sealed class InstanceForwarders
                 _forwarders.Select(pair =>
                 {
                     var (accepted, open) = pair.Value.Counts;
-                    return $"  forwarder '{pair.Key}': port {pair.Value.Port}, {(pair.Value.IsClosed ? "disposed" : "listening")}, accepted {accepted}, open {open}, "
+                    return $"  forwarder '{pair.Key}': address {pair.Value.Address}, port {pair.Value.Port}, {(pair.Value.IsClosed ? "disposed" : "listening")}, accepted {accepted}, open {open}, "
                         + $"created {Time(pair.Value.CreatedAt)}, cut {Time(pair.Value.CutAt)}"
                         + Environment.NewLine + "    accept log (last 100):" + Environment.NewLine
                         + pair.Value.DescribeLog().TrimEnd();

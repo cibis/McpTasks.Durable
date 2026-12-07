@@ -9,7 +9,7 @@ namespace McpTasks.Conformance;
 /// </summary>
 internal sealed class TcpForwarder : IDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
     private readonly HashSet<TcpClient> _connections = [];
     private readonly string _targetHost;
     private readonly int _targetPort;
@@ -17,16 +17,41 @@ internal sealed class TcpForwarder : IDisposable
     private bool _closed;
     private int _accepted;
 
-    public TcpForwarder(string targetHost, int targetPort)
+    /// <summary>
+    /// Listens on <paramref name="address"/> (127.0.0.1 when null). When that address cannot be bound
+    /// (<see cref="SocketError.AddressNotAvailable"/>), 127.0.0.1 is used and <see cref="FellBack"/> is set.
+    /// </summary>
+    public TcpForwarder(string targetHost, int targetPort, IPAddress? address = null)
     {
         _targetHost = targetHost;
         _targetPort = targetPort;
-        _listener.Start();
+        var listener = new TcpListener(address ?? IPAddress.Loopback, 0);
+        try
+        {
+            listener.Start();
+        }
+        catch (SocketException error) when (address is not null && !address.Equals(IPAddress.Loopback)
+            && error.SocketErrorCode == SocketError.AddressNotAvailable)
+        {
+            listener.Stop();
+            listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            FellBack = true;
+        }
+
+        _listener = listener;
+        Address = ((IPEndPoint)_listener.LocalEndpoint).Address;
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _ = Task.Run(AcceptAsync);
     }
 
     public int Port { get; }
+
+    /// <summary>The loopback address the forwarder listens on.</summary>
+    public IPAddress Address { get; }
+
+    /// <summary>Whether the requested address could not be bound and 127.0.0.1 is used instead.</summary>
+    public bool FellBack { get; }
 
     /// <summary>When the forwarder was created (UTC).</summary>
     public DateTime CreatedAt { get; } = DateTime.UtcNow;
