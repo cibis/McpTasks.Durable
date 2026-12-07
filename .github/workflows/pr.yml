@@ -37,6 +37,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Bicep for the offline template checks (no Azure login, no account)
+        shell: pwsh
+        run: |
+          az bicep install
+          az bicep version
       - name: Azure scripts (Bicep checks run when the Azure CLI is present)
         shell: pwsh
         run: ./eng/azure/Test-AzureScripts.ps1

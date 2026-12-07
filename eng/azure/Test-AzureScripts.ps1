@@ -760,13 +760,26 @@ Assert-True ($hits -eq 0) "scanned $($files.Count) files, no secret or personal 
 
 if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
     Write-Host '== bicep build and lint (offline)'
+    function Write-BicepFailure([string]$what, $exit, [string]$out) {
+        # Show why a check failed (first 15 lines of the az output, each cut to 300 characters) so the CI log names the cause.
+        $lines = @(($out -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -First 15 | ForEach-Object { $_.Trim().Substring(0, [Math]::Min(300, $_.Trim().Length)) })
+        Write-Host "  bicep $what failed (exit code $exit); az output:"
+        foreach ($line in $lines) { Write-Host "    | $line" }
+    }
     $ErrorActionPreference = 'Continue'   # az prints a "new Bicep release" warning on stderr, which Windows PowerShell 5.1 would turn into an error
+    $azVer = (& az bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
     foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'foundation/budget.bicep') {
         $p = Join-Path $repo "deploy/azure/$b"
         $o = & az bicep build --file $p --stdout 2>&1 | Out-String
-        Assert-True ($LASTEXITCODE -eq 0 -and $o -notmatch ': (Warning|Error) ') "bicep build $b"
+        $buildOk = ($LASTEXITCODE -eq 0 -and $o -notmatch ': (Warning|Error) ')
+        $buildExit = $LASTEXITCODE
+        Assert-True $buildOk "bicep build $b"
+        if (-not $buildOk) { Write-BicepFailure "build $b" $buildExit $o }
         $l = & az bicep lint --file $p 2>&1 | Out-String
-        Assert-True ($LASTEXITCODE -eq 0 -and $l -notmatch ': (Warning|Error) ') "bicep lint $b"
+        $lintOk = ($LASTEXITCODE -eq 0 -and $l -notmatch ': (Warning|Error) ')
+        $lintExit = $LASTEXITCODE
+        Assert-True $lintOk "bicep lint $b"
+        if (-not $lintOk) { Write-BicepFailure "lint $b" $lintExit $l }
     }
 }
 
