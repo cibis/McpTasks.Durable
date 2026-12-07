@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.0.0-preview.1] - unreleased
+## [1.0.0-preview.1] - 2026-12-07
 
 The first release. Four packages: `McpTasks.Durable`,
 `McpTasks.Durable.PostgreSql`, `McpTasks.Durable.SqlServer` and

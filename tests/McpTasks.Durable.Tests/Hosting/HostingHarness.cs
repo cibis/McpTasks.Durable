@@ -67,7 +67,10 @@ internal sealed class HostingHarness : IAsyncDisposable
         Provider = new FakeStorageProvider(Log);
         Control = new FakeControlStatements(Log);
         Logs = new FakeLoggerProvider();
-        Endpoint = "mcptasks-test-" + Guid.NewGuid().ToString("N")[..12];
+        // A bare name is a pipe name on Windows; elsewhere it would resolve against the working
+        // directory (the long build output), so use a short absolute path in the temp directory.
+        var endpointName = "mcptasks-test-" + Guid.NewGuid().ToString("N")[..12];
+        Endpoint = OperatingSystem.IsWindows() ? endpointName : Path.Combine(Path.GetTempPath(), endpointName);
         ReadWhatWasEnqueued();
 
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings

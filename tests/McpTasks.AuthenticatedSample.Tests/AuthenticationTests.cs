@@ -96,11 +96,18 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     public async Task Mcp_ValidToken_RunsToolToCompletion()
     {
         var token = host.Issuer.For("sleeper-" + Guid.NewGuid().ToString("N"));
-        var created = await _client.SleepAsync(1, token);
+        const int toolSeconds = 1;
+        var created = await _client.SleepAsync(toolSeconds, token);
+        Assert.NotNull(created.TaskId);
 
-        var done = await _client.WaitForStatusAsync(created.TaskId!, token, "completed", "failed", "cancelled");
+        // Tool duration plus a generous margin for claim latency and first-request warm-up on a loaded 2-core runner.
+        var done = await _client.WaitForStatusAsync(
+            created.TaskId!, token, TimeSpan.FromSeconds(toolSeconds + 120), "completed", "failed", "cancelled");
 
-        Assert.Equal("completed", done.TaskStatus);
+        Assert.True(
+            done.TaskStatus == "completed",
+            $"Expected status 'completed' but got '{done.TaskStatus}'. Full tasks/get body (statusMessage, error, reason):\n{done.Body}\n"
+            + $"Last 40 lines of the sample's output:\n{host.Server.Tail(40)}");
         Assert.Equal("slept 1 s", done.ResultText);
     }
 

@@ -7,7 +7,7 @@ name: release
 # - workflow_dispatch is a REHEARSAL only: it runs validate, build-test and evidence and NEVER publishes.
 #   The input dryRun must stay true; false is refused in validate.
 # - Never pull_request or pull_request_target; never for forks.
-# Actions are pinned to major tags.
+# Actions are pinned to full commit SHAs; the readable version is in a trailing comment.
 
 run-name: release ${{ github.event_name == 'push' && github.ref_name || format('rehearsal {0}', inputs.version) }}
 
@@ -50,7 +50,7 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
       publish: ${{ steps.mode.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4   # v4 major tag
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: No secret in the tracked files
@@ -116,8 +116,8 @@ jobs:
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
       - name: Release build
@@ -170,7 +170,7 @@ jobs:
             cat SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages
           path: ${{ runner.temp }}/packages/*
@@ -228,11 +228,11 @@ jobs:
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: packages
           path: ${{ runner.temp }}/packages
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 10.0.x
       - name: The files are the ones that were tested
@@ -244,14 +244,14 @@ jobs:
       - name: Attest build provenance (skipped when RELEASE_ATTEST is false; a private repository may lack attestations)
         if: ${{ vars.RELEASE_ATTEST != 'false' }}
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             ${{ runner.temp }}/packages/*.nupkg
             ${{ runner.temp }}/packages/*.snupkg
       - name: NuGet trusted publishing login (short-lived key by OIDC, no stored API key)
         id: login
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ vars.NUGET_USER }}
       - name: Push in dependency order
@@ -283,8 +283,8 @@ jobs:
     env:
       VERSION: ${{ needs.validate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
       - name: Wait until nuget.org lists all four packages (up to 15 minutes)
@@ -319,8 +319,8 @@ jobs:
       TAG: ${{ needs.validate.outputs.tag }}
       PRERELEASE: ${{ needs.validate.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: packages
           path: ${{ runner.temp }}/packages

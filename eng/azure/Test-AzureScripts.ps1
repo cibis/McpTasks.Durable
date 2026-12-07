@@ -191,8 +191,7 @@ $ErrorActionPreference = 'Continue'
 $viaScript = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'New-GroupMatrix.ps1') -GroupsFile (Join-Path ([IO.Path]::GetTempPath()) 'no-such-groups.json') 2>&1
 $matrixExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
-$LASTEXITCODE = $matrixExit
-Assert-True ($LASTEXITCODE -ne 0) 'the matrix script fails for a missing file'
+Assert-True ($matrixExit -ne 0) 'the matrix script fails for a missing file'
 Assert-Throws { New-GroupMatrix -Doc ('{"groups":[{"name":"g1","classes":["A"]},{"name":"g2","classes":["A"]}]}' | ConvertFrom-Json) } 'listed twice' 'a class in two groups fails'
 Assert-Throws { New-GroupMatrix -Doc ('{"groups":[{"name":"g1","classes":["A"]}],"ownServer":["A"]}' | ConvertFrom-Json) } 'listed twice' 'a class in a group and in ownServer fails'
 
@@ -288,6 +287,8 @@ foreach ($f in Get-ChildItem $wfDir -Filter *.yml) {
             if ($jn -ne 'plan') { Assert-True ($b -match 'environment: azure(-teardown)?\s') "$($f.Name) job $jn uses an azure environment" }
         }
     }
+    $unpinned = @([regex]::Matches($t, '(?m)^\s*(?:-\s+)?uses:\s*(?!\./)(\S+)') | Where-Object { $_.Groups[1].Value -notmatch '^[^@\s]+@[0-9a-f]{40}$' })
+    Assert-True ($unpinned.Count -eq 0) "$($f.Name): every action is pinned to a 40-hex commit SHA"
     if ($f.Name -ne 'pr.yml') { Assert-True ($t -match 'repository\.fork') "$($f.Name) does not run for forks (the plan job gates the rest through needs)" }
 }
 $pr = Read-Text '.github/workflows/pr.yml'
@@ -758,13 +759,39 @@ Assert-True ($hits -eq 0) "scanned $($files.Count) files, no secret or personal 
 
 if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
     Write-Host '== bicep build and lint (offline)'
+    function Write-BicepFailure([string]$what, $exit, [string]$out, [string]$err) {
+        # Show why a check failed so the CI log names the cause: stderr, the last 15 lines of stdout, and every diagnostic line (each cut to 300 characters).
+        $cut = { param($t) @(($t -split "`r?`n") | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim().Substring(0, [Math]::Min(300, $_.Trim().Length)) }) }
+        $o = & $cut $out; $e = & $cut $err
+        Write-Host "  bicep $what failed (exit code $exit); stdout lines: $($o.Count), stderr lines: $($e.Count)"
+        foreach ($line in ($e | Select-Object -First 30)) { Write-Host "    stderr| $line" }
+        foreach ($line in ($o | Select-Object -Last 15)) { Write-Host "    last  | $line" }
+        foreach ($line in (($o + $e) | Where-Object { $_ -match 'Warning|Error|BCP|WARNING|ERROR' } | Select-Object -First 30)) { Write-Host "    diag  | $line" }
+    }
     $ErrorActionPreference = 'Continue'   # az prints a "new Bicep release" warning on stderr, which Windows PowerShell 5.1 would turn into an error
+    Remove-Item 'function:global:az' -ErrorAction SilentlyContinue   # the dry-run checks above define a mock of az; the real one is called below
+    Remove-Item 'function:az' -ErrorAction SilentlyContinue
+    $azExe = (Get-Command az -CommandType Application | Select-Object -First 1).Source
+    $azVer = (& $azExe bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
     foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'foundation/budget.bicep') {
         $p = Join-Path $repo "deploy/azure/$b"
-        $o = & az bicep build --file $p --stdout 2>&1 | Out-String
-        Assert-True ($LASTEXITCODE -eq 0 -and $o -notmatch ': (Warning|Error) ') "bicep build $b"
-        $l = & az bicep lint --file $p 2>&1 | Out-String
-        Assert-True ($LASTEXITCODE -eq 0 -and $l -notmatch ': (Warning|Error) ') "bicep lint $b"
+        # stdout and stderr are captured separately (stderr to a temp file), so a stderr notice cannot hide in the generated JSON
+        $errFile = [System.IO.Path]::GetTempFileName()
+        $o = & $azExe bicep build --file $p --stdout 2> $errFile
+        $buildExit = $global:LASTEXITCODE   # never assign $LASTEXITCODE at script scope: it would shadow the global one
+        $o = $o | Out-String
+        $e =(Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
+        $buildOk = ($buildExit -eq 0 -and $e -notmatch ': (Warning|Error) ')
+        Assert-True $buildOk "bicep build $b"
+        if (-not $buildOk) { Write-BicepFailure "build $b" $buildExit $o $e }
+        $l = & $azExe bicep lint --file $p 2> $errFile
+        $lintExit = $global:LASTEXITCODE
+        $l = $l | Out-String
+        $e =(Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
+        Remove-Item $errFile -ErrorAction SilentlyContinue
+        $lintOk = ($lintExit -eq 0 -and $e -notmatch ': (Warning|Error) ' -and $l -notmatch ': (Warning|Error) ')
+        Assert-True $lintOk "bicep lint $b"
+        if (-not $lintOk) { Write-BicepFailure "lint $b" $lintExit $l $e }
     }
 }
 

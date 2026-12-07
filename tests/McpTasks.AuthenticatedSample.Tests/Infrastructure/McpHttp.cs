@@ -81,7 +81,7 @@ public sealed class McpHttp(Uri baseUri) : IDisposable
 {
     private const string Revision = "2026-07-28";
 
-    private static readonly TimeSpan PollTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan PollTimeout = TimeSpan.FromSeconds(90);
 
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private long _id;
@@ -168,18 +168,38 @@ public sealed class McpHttp(Uri baseUri) : IDisposable
     public Task<Reply> CancelAsync(string taskId, string? token) =>
         SendAsync("tasks/cancel", taskId, new JsonObject { ["taskId"] = taskId }, token);
 
-    public async Task<Reply> WaitForStatusAsync(string taskId, string token, params string[] statuses)
-    {
-        using var cts = new CancellationTokenSource(PollTimeout);
-        while (true)
-        {
-            var reply = await GetAsync(taskId, token);
-            if (reply.TaskStatus is { } status && statuses.Contains(status))
-            {
-                return reply;
-            }
+    public Task<Reply> WaitForStatusAsync(string taskId, string token, params string[] statuses) =>
+        WaitForStatusAsync(taskId, token, PollTimeout, statuses);
 
-            await Task.Delay(200, cts.Token);
+    /// <summary>
+    /// Polls tasks/get every 200 ms (never the server's pollInterval advice, which is 5-30 s for queued tasks)
+    /// until a status in <paramref name="statuses"/> is seen. The limit covers the time the tool runs plus queueing
+    /// and warm-up on a loaded runner; on expiry the failure names the last status and body seen.
+    /// </summary>
+    public async Task<Reply> WaitForStatusAsync(string taskId, string token, TimeSpan limit, params string[] statuses)
+    {
+        using var cts = new CancellationTokenSource(limit);
+        Reply? last = null;
+        var polls = 0;
+        try
+        {
+            while (true)
+            {
+                last = await GetAsync(taskId, token);
+                polls++;
+                if (last.TaskStatus is { } status && statuses.Contains(status))
+                {
+                    return last;
+                }
+
+                await Task.Delay(200, cts.Token);
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"Task {taskId} did not reach [{string.Join(", ", statuses)}] within {limit.TotalSeconds:0} s after {polls} polls; "
+                + $"last status '{last?.TaskStatus ?? "(none)"}', HTTP {last?.Status}, body: {last?.Body}");
         }
     }
 
