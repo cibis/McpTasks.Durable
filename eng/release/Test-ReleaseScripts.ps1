@@ -207,7 +207,7 @@ Assert-True ($rel -notmatch '(?m)^\s*pull_request(_target)?\s*:') 'no pull_reque
 Assert-True ($rel -match 'group: release' -and $rel -match 'cancel-in-progress: false') 'concurrency group release, no cancel'
 Assert-True ($rel -match '(?m)^permissions:\s*\r?\n\s*contents: read') 'default permissions are read-only'
 Assert-True ($rel -match 'environment: nuget-publish') 'publish uses the environment nuget-publish'
-Assert-True ($rel -match 'NuGet/login@v1' -and $rel -match 'vars\.NUGET_USER') 'trusted publishing through NuGet/login with vars.NUGET_USER'
+Assert-True ($rel -match 'NuGet/login@[0-9a-f]{40}' -and $rel -match 'vars\.NUGET_USER') 'trusted publishing through NuGet/login with vars.NUGET_USER'
 Assert-True ($rel -cnotmatch '\$\{\{\s*secrets\.') 'no repository or environment secret is used'
 Assert-True ($rel -match 'steps\.login\.outputs\.NUGET_API_KEY') 'the only NuGet key is the short-lived output of NuGet/login'
 Assert-True ($rel -match '--skip-duplicate') 'push uses --skip-duplicate'

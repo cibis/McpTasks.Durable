@@ -288,6 +288,8 @@ foreach ($f in Get-ChildItem $wfDir -Filter *.yml) {
             if ($jn -ne 'plan') { Assert-True ($b -match 'environment: azure(-teardown)?\s') "$($f.Name) job $jn uses an azure environment" }
         }
     }
+    $unpinned = @([regex]::Matches($t, '(?m)^\s*(?:-\s+)?uses:\s*(?!\./)(\S+)') | Where-Object { $_.Groups[1].Value -notmatch '^[^@\s]+@[0-9a-f]{40}$' })
+    Assert-True ($unpinned.Count -eq 0) "$($f.Name): every action is pinned to a 40-hex commit SHA"
     if ($f.Name -ne 'pr.yml') { Assert-True ($t -match 'repository\.fork') "$($f.Name) does not run for forks (the plan job gates the rest through needs)" }
 }
 $pr = Read-Text '.github/workflows/pr.yml'
