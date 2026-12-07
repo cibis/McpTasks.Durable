@@ -59,6 +59,16 @@ jobs:
           az version
           env | grep -iE '^(AZURE|AZ_|DOTNET|BICEP)' | sed 's/=.*/=<set>/'
           true
+      - name: TEMPORARY Bicep pwsh probe (remove after diagnosis)
+        shell: pwsh
+        run: |
+          $f = 'deploy/azure/modules/sql-server.bicep'; $e = [IO.Path]::GetTempFileName()
+          $o = & az bicep lint --file $f 2> $e | Out-String; "A lint exit=$LASTEXITCODE"
+          $o = & az bicep build --file $f --stdout 2> $e | Out-String; "B build exit=$LASTEXITCODE (stdout chars $($o.Length))"
+          & az bicep lint --file $f; "C exit=$LASTEXITCODE"
+          $x = & az bicep lint --file $f 2>&1 | Out-String; "D exit=$LASTEXITCODE"
+          Get-Command az -All | ForEach-Object { "$($_.CommandType) $($_.Source) $($_.Definition)" }
+          exit 0
       - name: Azure scripts (Bicep checks run when the Azure CLI is present)
         shell: pwsh
         run: ./eng/azure/Test-AzureScripts.ps1

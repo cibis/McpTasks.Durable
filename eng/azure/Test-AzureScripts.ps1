@@ -770,20 +770,27 @@ if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
         foreach ($line in (($o + $e) | Where-Object { $_ -match 'Warning|Error|BCP|WARNING|ERROR' } | Select-Object -First 30)) { Write-Host "    diag  | $line" }
     }
     $ErrorActionPreference = 'Continue'   # az prints a "new Bicep release" warning on stderr, which Windows PowerShell 5.1 would turn into an error
-    $azVer = (& az bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
+    Remove-Item 'function:global:az' -ErrorAction SilentlyContinue   # the dry-run checks above define a mock of az; the real one is called below
+    Remove-Item 'function:az' -ErrorAction SilentlyContinue
+    # TEMPORARY diagnostics (remove after diagnosis)
+    Write-Host "  commands named az: $((Get-Command az -All | ForEach-Object { "$($_.CommandType) $($_.Source)" }) -join '; '); LASTEXITCODE now: $LASTEXITCODE"
+    $azExe = (Get-Command az -CommandType Application | Select-Object -First 1).Source
+    $azVer = (& $azExe bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
     foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'foundation/budget.bicep') {
         $p = Join-Path $repo "deploy/azure/$b"
         # stdout and stderr are captured separately (stderr to a temp file), so a stderr notice cannot hide in the generated JSON
         $errFile = [System.IO.Path]::GetTempFileName()
-        $o = & az bicep build --file $p --stdout 2> $errFile | Out-String
+        $o = & $azExe bicep build --file $p --stdout 2> $errFile
         $buildExit = $LASTEXITCODE
-        $e = (Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
+        $o = $o | Out-String
+        $e =(Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
         $buildOk = ($buildExit -eq 0 -and $e -notmatch ': (Warning|Error) ')
         Assert-True $buildOk "bicep build $b"
         if (-not $buildOk) { Write-BicepFailure "build $b" $buildExit $o $e }
-        $l = & az bicep lint --file $p 2> $errFile | Out-String
+        $l = & $azExe bicep lint --file $p 2> $errFile
         $lintExit = $LASTEXITCODE
-        $e = (Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
+        $l = $l | Out-String
+        $e =(Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
         Remove-Item $errFile -ErrorAction SilentlyContinue
         $lintOk = ($lintExit -eq 0 -and $e -notmatch ': (Warning|Error) ' -and $l -notmatch ': (Warning|Error) ')
         Assert-True $lintOk "bicep lint $b"
