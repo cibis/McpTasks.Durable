@@ -42,6 +42,23 @@ jobs:
         run: |
           az bicep install
           az bicep version
+      - name: TEMPORARY Bicep exit-code probe (remove after diagnosis)
+        shell: bash
+        run: |
+          set +e
+          f=deploy/azure/modules/sql-server.bicep
+          az bicep build --file $f --stdout >/dev/null; echo "build exit=$?"
+          az bicep build --file $f --stdout --only-show-errors >/dev/null; echo "build only-show-errors exit=$?"
+          az bicep lint --file $f; echo "lint exit=$?"
+          az bicep lint --file $f --debug 2>&1 | tail -40; echo "lint debug exit=${PIPESTATUS[0]}"
+          az bicep build --file $f --stdout --debug 2>&1 >/dev/null | tail -40
+          ls -la ~/.azure/bin
+          ~/.azure/bin/bicep --version
+          ~/.azure/bin/bicep build $f --stdout >/dev/null; echo "native build exit=$?"
+          ~/.azure/bin/bicep lint $f; echo "native lint exit=$?"
+          az version
+          env | grep -iE '^(AZURE|AZ_|DOTNET|BICEP)' | sed 's/=.*/=<set>/'
+          true
       - name: Azure scripts (Bicep checks run when the Azure CLI is present)
         shell: pwsh
         run: ./eng/azure/Test-AzureScripts.ps1
