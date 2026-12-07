@@ -102,8 +102,24 @@ public sealed class AuthSampleHost : IAsyncLifetime
     /// <summary>Starts a serving process and waits until it is ready; the caller disposes it.</summary>
     public async Task<(SampleProcess Process, Uri BaseUri)> StartServingAsync(Action<Dictionary<string, string?>>? change = null)
     {
+        // A database of its own: this process is killed on disposal without releasing its lease, so in the shared
+        // database it would stay a registered instance for 90 s (CTL-011), could claim the shared server's tasks
+        // and, as the lowest instance_id, block the reaper (CTL-030), failing them as lost (CTL-033, CTL-037).
+        var database = "authsample_" + Guid.NewGuid().ToString("N")[..12];
+        var exec = await _container.ExecAsync(["psql", "-U", "postgres", "-c", $"CREATE DATABASE {database}"]);
+        Assert.True(exec.ExitCode == 0, exec.Stderr);
+        var host = _container.Hostname;
+        var mapped = _container.GetMappedPublicPort(5432);
+        using (var migrate = SampleProcess.Start(
+            Environment($"Host={host};Port={mapped};Database={database};Username=postgres;Password=postgres;Pooling=false"), "migrate"))
+        {
+            var code = await migrate.WaitForExitCodeAsync(TimeSpan.FromMinutes(2));
+            Assert.True(code == 0, $"migrate exit code {code}:\n{migrate.Output}");
+        }
+
         var port = SampleProcess.FreePort();
         var env = ServingEnvironment(port);
+        env["ConnectionStrings__Tasks"] = $"Host={host};Port={mapped};Database={database};Username=mcptasks_app;Password={AppPassword}";
         change?.Invoke(env);
         var process = SampleProcess.Start(env);
         var uri = new Uri($"http://127.0.0.1:{port}");
