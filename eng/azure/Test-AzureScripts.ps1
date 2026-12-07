@@ -307,7 +307,7 @@ Assert-True ($authWf -notmatch 'azure/login' -and $authWf -cnotmatch '\$\{\{\s*s
 Assert-True ($authWf -match 'includeSlow' -and $authWf -match 'tests/McpTasks\.AuthenticatedSample\.Tests') 'auth-tests.yml has the includeSlow input and runs the authenticated sample tests (CLD-055)'
 foreach ($other in 'pr.yml', 'release.yml', 'azure.yml', 'azure-sweeper.yml') { Assert-True ((Read-Text ".github/workflows/$other") -notmatch 'AuthenticatedSample') "$other does not run the authenticated sample tests (CLD-055)" }
 $az = Read-Text '.github/workflows/azure.yml'
-Assert-True ($az -match "vars\.AZURE_NIGHTLY == 'true'") 'nightly gated by AZURE_NIGHTLY'
+Assert-True ($az -match '(?m)^  workflow_dispatch:' -and $az -notmatch '(?m)^\s*schedule:' -and $az -notmatch '(?m)^\s*-?\s*cron:' -and $az -notmatch 'AZURE_NIGHTLY' -and $az -notmatch "event_name\s*[=!]=\s*'schedule'") 'azure.yml is started by hand only: workflow_dispatch, no schedule, no cron, no AZURE_NIGHTLY (CLD-021)'
 Assert-True ($az -match 'if: \$\{\{ always\(\)') 'azure-down runs always'
 Assert-True ($az -notmatch 'secrets\.(?!GITHUB_TOKEN)') 'azure.yml uses no repository secret'
 foreach ($v in 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_LOCATION') { Assert-True ($az.Contains("vars.$v")) "azure.yml uses vars.$v" }
