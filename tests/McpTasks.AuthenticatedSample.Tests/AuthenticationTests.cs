@@ -104,7 +104,10 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
         var done = await _client.WaitForStatusAsync(
             created.TaskId!, token, TimeSpan.FromSeconds(toolSeconds + 120), "completed", "failed", "cancelled");
 
-        Assert.Equal("completed", done.TaskStatus);
+        Assert.True(
+            done.TaskStatus == "completed",
+            $"Expected status 'completed' but got '{done.TaskStatus}'. Full tasks/get body (statusMessage, error, reason):\n{done.Body}\n"
+            + $"Last 40 lines of the sample's output:\n{host.Server.Tail(40)}");
         Assert.Equal("slept 1 s", done.ResultText);
     }
 

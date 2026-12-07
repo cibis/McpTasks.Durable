@@ -28,6 +28,13 @@ public sealed class SampleProcess : IDisposable
         }
     }
 
+    /// <summary>The last <paramref name="lines"/> lines of stdout and stderr, for failure messages.</summary>
+    public string Tail(int lines = 40)
+    {
+        var all = Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        return string.Join('\n', all.Skip(Math.Max(0, all.Length - lines)));
+    }
+
     public bool HasExited => _process.HasExited;
 
     /// <summary>The folder of the sample's build output (sibling of this project's output in the artifacts layout).</summary>
