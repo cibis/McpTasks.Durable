@@ -159,12 +159,15 @@ mode, as above. The PostgreSQL fixture has no such mode.
 
 | | Container | External, Azure SQL Database | External, other SQL Server |
 |---|---|---|---|
-| Application user | login `mcptasks_service` | contained user `mcptasks_service` with a password, `VIEW DATABASE STATE` | login `mcptasks_service`, `VIEW SERVER STATE` |
-| Instances connect as | `mcptasks_service` | `mcptasks_service@<server>` | `mcptasks_service` |
-| Crash | forwarder closed | forwarder closed and the instance's sessions killed on the server | same |
+| Application user | login `mcptasks_service`, shared | one contained user per instance, `mcptasks_service_<instance>`, with a password, `VIEW DATABASE STATE`, created when the instance is configured | one login and user per instance, `mcptasks_service_<instance>`, `VIEW SERVER STATE` |
+| Instances connect as | `mcptasks_service` | `mcptasks_service_<instance>@<server>` | `mcptasks_service_<instance>` |
+| Forwarder address | `127.0.0.1` | own loopback address per instance, `127.0.0.2`, `127.0.0.3`, ... | same |
+| Crash | forwarder closed | forwarder closed, the instance's user dropped (new logins fail even if rerouted), its sessions killed | same |
 
-Instances reach the server through their forwarders by address and name the real host in
-`HostNameInCertificate`. Fixtures of one process wait for each other in this mode, so test classes run one
+SqlClient caches DNS by host name only, so instances that differ only by port could be rerouted to each
+other's forwarder after a cut; hence the own address and the own user. If the own address cannot be bound,
+127.0.0.1 is used and a fixture note says so. Instances reach the server through their forwarders by
+address and name the real host in `HostNameInCertificate`. The fixture notes list host and user per instance. Fixtures of one process wait for each other in this mode, so test classes run one
 at a time whatever the xUnit parallelism.
 
 ## Timers (CNF-007)
