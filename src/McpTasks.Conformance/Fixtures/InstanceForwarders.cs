@@ -87,13 +87,28 @@ internal sealed class InstanceForwarders
                 return "(no forwarders)";
             }
 
+            static string Time(DateTime? time) =>
+                time is null ? "-" : time.Value.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture) + "Z";
+
             return string.Join(
                 Environment.NewLine,
                 _forwarders.Select(pair =>
                 {
                     var (accepted, open) = pair.Value.Counts;
-                    return $"  forwarder '{pair.Key}': port {pair.Value.Port}, {(pair.Value.IsClosed ? "disposed" : "listening")}, accepted {accepted}, open {open}";
+                    return $"  forwarder '{pair.Key}': port {pair.Value.Port}, {(pair.Value.IsClosed ? "disposed" : "listening")}, accepted {accepted}, open {open}, "
+                        + $"created {Time(pair.Value.CreatedAt)}, cut {Time(pair.Value.CutAt)}"
+                        + Environment.NewLine + "    accept log (last 100):" + Environment.NewLine
+                        + pair.Value.DescribeLog().TrimEnd();
                 }));
+        }
+    }
+
+    /// <summary>The forwarder ports with their instance names and the upstream port they lead to.</summary>
+    public (string Name, int Port, int TargetPort)[] Ports()
+    {
+        lock (_forwarders)
+        {
+            return [.. _forwarders.Select(pair => (pair.Key, pair.Value.Port, pair.Value.TargetPort))];
         }
     }
 
