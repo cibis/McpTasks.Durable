@@ -149,8 +149,17 @@ try {
         Write-Host "[dry-run] az role assignment create --assignee $appId --role '$RoleName' --scope $scope --condition <the condition above> --condition-version 2.0  (unless it exists)"
     }
     elseif (-not $assigned) {
-        Invoke-Az -Arguments @('role', 'assignment', 'create', '--assignee', $appId, '--role', $RoleName,
-            '--scope', $scope, '--condition', $condition, '--condition-version', '2.0') | Out-Null
+        # A role definition created seconds earlier may not be assignable yet: retry only for that error, at most 6 attempts, 15 s apart.
+        $maxAttempts = 6
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            $result = & az role assignment create --assignee $appId --role $RoleName --scope $scope --condition $condition --condition-version 2.0 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -lt $maxAttempts -and $result -match 'RoleDefinitionDoesNotExist|role definition.{0,80}(does not exist|not found)|Cannot find role') {
+                Write-Host "The new role is not assignable yet (attempt $attempt of $maxAttempts); waiting 15 s."
+                Start-Sleep -Seconds 15
+            }
+            else { throw "az role assignment create failed with exit code ${LASTEXITCODE}: $result" }
+        }
     }
 
     # 4. budget

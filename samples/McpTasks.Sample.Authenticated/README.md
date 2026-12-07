@@ -37,6 +37,7 @@ or invalid. `migrate` and `prestop` need no `Authentication__*` key.
 | `Authentication__ClockSkewSeconds` | `60` | no | Whole number 0 to 600: tolerance on `exp` and `nbf`. |
 | `Authentication__KeyRefreshIntervalMinutes` | `15` | no | Whole number 5 to 1440 (REF-033): the cached signing keys are refreshed in the background when older than this. A key the authority removed is refused after about this long (plus up to a minute). Shorter means more requests to the authority. |
 | `Authentication__UnknownKeyRefreshSeconds` | `30` | no | Whole number 1 to 300 (REF-033): at most one key refresh per this many seconds when a token names an unknown key id. A new key is accepted after about this long. |
+| `Authentication__Scopes` | empty | no | The scopes the API requires, separated by spaces and/or commas (REF-039). When set, they are published as `scopes_supported` in the protected resource metadata and as `scope="..."` in every 401 challenge, so clients such as the MCP Inspector request them (Microsoft Entra ID needs one, e.g. `api://<application-id>/<scope-name>`). Empty publishes nothing. It does not change which tokens are accepted. |
 | `Authentication__AllowedOrigins__0`, `__1`, … | none | no | Browser origins allowed on `/mcp` (`scheme://host[:port]`, no trailing slash). With none, a request with an `Origin` header is `403`. A request without `Origin` is not affected. The origin check runs before the token check. |
 | `ConnectionStrings__Tasks` | none | yes (serving, `migrate`, `prestop`) | As in the sample server. |
 | `ConnectionStrings__TasksControl` | unset | no | PostgreSQL only; with `sqlserver` the server fails to start if set. |
@@ -120,7 +121,7 @@ Stop everything with `down --volumes --remove-orphans` and the same `-p` and pro
 | Path | Authentication | Answer |
 |---|---|---|
 | `POST /mcp` | **Bearer token required** | MCP, stateless Streamable HTTP, revision 2026-07-28. |
-| `GET /.well-known/oauth-protected-resource` | none | `200 application/json`: `{"resource":"<ResourceUrl>","authorization_servers":["<Authority>"],"bearer_methods_supported":["header"]}` |
+| `GET /.well-known/oauth-protected-resource` | none | `200 application/json`: `{"resource":"<ResourceUrl>","authorization_servers":["<Authority>"],"bearer_methods_supported":["header"]}`, plus `"scopes_supported":[...]` when `Authentication__Scopes` is set. |
 | `GET /health/live`, `/health/ready`, `/health/startup` | none | `200 Healthy` or `503 Unhealthy`, as in the sample server. |
 | any other path | required where an endpoint exists | Fail closed. |
 
@@ -155,7 +156,7 @@ A token is accepted only when all of these hold:
 
 | Request | Answer |
 |---|---|
-| `/mcp` without `Authorization`, or with a scheme other than `Bearer` | `401`, `WWW-Authenticate: Bearer resource_metadata="<ResourceUrl scheme+authority>/.well-known/oauth-protected-resource"` |
+| `/mcp` without `Authorization`, or with a scheme other than `Bearer` | `401`, `WWW-Authenticate: Bearer resource_metadata="<ResourceUrl scheme+authority>/.well-known/oauth-protected-resource"` (with `, scope="<scopes>"` appended when `Authentication__Scopes` is set, in both 401 forms) |
 | `/mcp` with a Bearer token that fails any rule above (wrong signature, issuer, audience, expired, no `sub`, malformed) | `401`, `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="<same URL>"`; empty body |
 | `/mcp` with an `Origin` header that is not allowed, whatever the token | `403` (the origin check runs first) |
 | `tasks/get`, `tasks/update`, `tasks/cancel` with a valid token for a task of another caller | The same not-found error as for an unknown task id; the task is unchanged. |

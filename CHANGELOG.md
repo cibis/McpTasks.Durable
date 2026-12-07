@@ -92,7 +92,7 @@ follows in a later preview.
   hourly sweeper of expired Azure resource groups; the authentication tests and the Azure tiers are
   started by hand.
 - Test tooling: fast subset `eng/test-fast.ps1` (about 9 minutes), system tests (chaos and load; on Azure
-  LT-L3 and CH-15), authenticated sample tests (106 with a local issuer and a real Keycloak) and the optional
+  LT-L3 and CH-15), authenticated sample tests (115 with a local issuer and a real Keycloak) and the optional
   Inspector end-to-end tools (`eng/inspector-e2e`, local and `-Target azure`).
 - Guides for PostgreSQL, SQL Server, authentication and data protection.
 

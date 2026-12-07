@@ -14,7 +14,8 @@ internal sealed record AuthenticationSettings(
     bool RequireHttpsMetadata,
     int ClockSkewSeconds,
     int KeyRefreshIntervalMinutes,
-    int UnknownKeyRefreshSeconds)
+    int UnknownKeyRefreshSeconds,
+    IReadOnlyList<string> Scopes)
 {
     private const int MaxClockSkewSeconds = 600;
     private const int MinKeyRefreshIntervalMinutes = 5; // the identity library refuses less
@@ -75,7 +76,13 @@ internal sealed record AuthenticationSettings(
             throw Invalid("Authentication:ResourceUrl", "must be an absolute http or https URL without a fragment");
         }
 
-        return new AuthenticationSettings(authority, audience, resource, requireHttps, skew, keyRefresh, unknownKeyRefresh);
+        // REF-039: scopes to publish, separated by spaces and/or commas; empty publishes nothing.
+        var scopes = (section["Scopes"] ?? string.Empty)
+            .Split([' ', ',', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        return new AuthenticationSettings(authority, audience, resource, requireHttps, skew, keyRefresh, unknownKeyRefresh, scopes);
     }
 
     private static int ReadInt(IConfigurationSection section, string key, int fallback, int min, int max)

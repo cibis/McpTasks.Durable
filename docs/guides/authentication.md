@@ -186,6 +186,14 @@ the Azure CLI. Use a throwaway tenant or a development one, and delete the regis
    `Authorization: Bearer $(cat token.txt)`. Expected: the request reaches MCP processing. A token with
    another audience, or none, gives `401`.
 
+**Publishing the scope** (REF-039). A client such as the MCP Inspector sends no `scope` in its authorization
+request unless the server publishes one, and Microsoft Entra ID refuses a request without it
+(`AADSTS900144`). Set `Authentication__Scopes` (space or comma separated; empty by default) to the scope the API
+requires, for example `export Authentication__Scopes="api://<application-id>/<scope-name>"`. The sample then lists
+it as `scopes_supported` in `/.well-known/oauth-protected-resource` and as `scope="..."` in the `WWW-Authenticate`
+challenge of every 401. The setting only publishes the scope; it does not change which tokens are accepted
+(not verified: needs a tenant).
+
 **v1.0 versus v2.0 tokens** (not verified: needs a tenant). The version of the access token is a property of
 the API application (`requestedAccessTokenVersion`: `null` or `1` gives v1.0; `2` gives v2.0), not of the
 endpoint the client used. v1.0 tokens have `iss` `https://sts.windows.net/<tenant-id>/` and an `aud` that is
