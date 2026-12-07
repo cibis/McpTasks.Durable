@@ -191,8 +191,7 @@ $ErrorActionPreference = 'Continue'
 $viaScript = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'New-GroupMatrix.ps1') -GroupsFile (Join-Path ([IO.Path]::GetTempPath()) 'no-such-groups.json') 2>&1
 $matrixExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
-$LASTEXITCODE = $matrixExit
-Assert-True ($LASTEXITCODE -ne 0) 'the matrix script fails for a missing file'
+Assert-True ($matrixExit -ne 0) 'the matrix script fails for a missing file'
 Assert-Throws { New-GroupMatrix -Doc ('{"groups":[{"name":"g1","classes":["A"]},{"name":"g2","classes":["A"]}]}' | ConvertFrom-Json) } 'listed twice' 'a class in two groups fails'
 Assert-Throws { New-GroupMatrix -Doc ('{"groups":[{"name":"g1","classes":["A"]}],"ownServer":["A"]}' | ConvertFrom-Json) } 'listed twice' 'a class in a group and in ownServer fails'
 
@@ -772,8 +771,6 @@ if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
     $ErrorActionPreference = 'Continue'   # az prints a "new Bicep release" warning on stderr, which Windows PowerShell 5.1 would turn into an error
     Remove-Item 'function:global:az' -ErrorAction SilentlyContinue   # the dry-run checks above define a mock of az; the real one is called below
     Remove-Item 'function:az' -ErrorAction SilentlyContinue
-    # TEMPORARY diagnostics (remove after diagnosis)
-    Write-Host "  commands named az: $((Get-Command az -All | ForEach-Object { "$($_.CommandType) $($_.Source)" }) -join '; '); LASTEXITCODE now: $LASTEXITCODE"
     $azExe = (Get-Command az -CommandType Application | Select-Object -First 1).Source
     $azVer = (& $azExe bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
     foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'foundation/budget.bicep') {
@@ -781,14 +778,14 @@ if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
         # stdout and stderr are captured separately (stderr to a temp file), so a stderr notice cannot hide in the generated JSON
         $errFile = [System.IO.Path]::GetTempFileName()
         $o = & $azExe bicep build --file $p --stdout 2> $errFile
-        $buildExit = $LASTEXITCODE
+        $buildExit = $global:LASTEXITCODE   # never assign $LASTEXITCODE at script scope: it would shadow the global one
         $o = $o | Out-String
         $e =(Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
         $buildOk = ($buildExit -eq 0 -and $e -notmatch ': (Warning|Error) ')
         Assert-True $buildOk "bicep build $b"
         if (-not $buildOk) { Write-BicepFailure "build $b" $buildExit $o $e }
         $l = & $azExe bicep lint --file $p 2> $errFile
-        $lintExit = $LASTEXITCODE
+        $lintExit = $global:LASTEXITCODE
         $l = $l | Out-String
         $e =(Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue) + ''
         Remove-Item $errFile -ErrorAction SilentlyContinue
