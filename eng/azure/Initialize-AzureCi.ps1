@@ -6,7 +6,9 @@
 #
 # Creates (looking up first, so a second run changes nothing): the Entra application and its service
 # principal, federated credentials for the GitHub environments `azure` and `azure-teardown` (no stored
-# secret), the custom role `McpTasks CI Runner` and its assignment at subscription scope WITH a condition
+# secret; subject `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>`, the ids come from
+# https://api.github.com/repos/<owner>/<repo> or from -OwnerId and -RepositoryId; a credential with another
+# subject is replaced), the custom role `McpTasks CI Runner` and its assignment at subscription scope WITH a condition
 # (the role may write role assignments only for the built-in role "Key Vault Crypto Service Encryption User",
 # only for service principals; CLD-044), the resource provider registrations, and the subscription budget.
 # Prints the repository variables to set. Never assign Owner or User Access Administrator to this identity.
@@ -20,6 +22,8 @@ param(
     [Parameter(Mandatory)][string]$SubscriptionId,
     [Parameter(Mandatory)][string]$Location,
     [Parameter(Mandatory)][string[]]$BudgetEmails,
+    [string]$OwnerId,        # numeric GitHub owner id; default: read from the public GitHub API
+    [string]$RepositoryId,   # numeric GitHub repository id; default: read from the public GitHub API
     [string]$AppName = 'mcptasks-ci',
     [string]$RoleName = 'McpTasks CI Runner',
     [int]$BudgetAmount = 20,
@@ -69,24 +73,44 @@ try {
     if ($dry) { Write-Host "[dry-run] az ad sp create --id $appId   (unless it exists)" }
     elseif (-not $sp) { Invoke-Az -Arguments @('ad', 'sp', 'create', '--id', $appId) | Out-Null }
 
-    # 2. federated credentials: one per GitHub environment, subject = repo + environment
+    # 2. federated credentials: one per GitHub environment. GitHub presents the immutable subject
+    # repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:<env>; the plain repo:<owner>/<repo> form never matches.
+    $ownerPart = $GitHubOwner; $repoPart = $GitHubRepo
+    if (-not $OwnerId -or -not $RepositoryId) {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $info = Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubOwner/$GitHubRepo" -TimeoutSec 30 `
+                -Headers @{ 'User-Agent' = 'mcptasks-initialize-azureci'; Accept = 'application/vnd.github+json' }
+        }
+        catch { throw "Cannot read the numeric ids of $GitHubOwner/$GitHubRepo from the GitHub API ($($_.Exception.Message)). Pass -OwnerId and -RepositoryId (repository settings, or https://api.github.com/repos/<owner>/<repo>: fields owner.id and id)." }
+        if (-not $OwnerId) { $OwnerId = [string]$info.owner.id; $ownerPart = $info.owner.login }
+        if (-not $RepositoryId) { $RepositoryId = [string]$info.id; $repoPart = $info.name }
+    }
+    if ($OwnerId -notmatch '^[0-9]+$' -or $RepositoryId -notmatch '^[0-9]+$') { throw 'OwnerId and RepositoryId must be numbers.' }
     foreach ($environment in 'azure', 'azure-teardown') {
         $credName = "github-$environment"
+        $subject = "repo:$ownerPart@$OwnerId/$repoPart@${RepositoryId}:environment:$environment"
         $body = @{
             name      = $credName
             issuer    = 'https://token.actions.githubusercontent.com'
-            subject   = "repo:$GitHubOwner/${GitHubRepo}:environment:$environment"
+            subject   = $subject
             audiences = @('api://AzureADTokenExchange')
         } | ConvertTo-Json -Compress
         $file = Join-Path $tmp "$credName.json"
-        $exists = Invoke-Az -DryRun:$dry -AllowFailure -Arguments @('ad', 'app', 'federated-credential', 'list',
-            '--id', $appId, '--query', "[?name=='$credName'].name", '--output', 'tsv')
+        $current = Invoke-Az -DryRun:$dry -AllowFailure -Arguments @('ad', 'app', 'federated-credential', 'list',
+            '--id', $appId, '--query', "[?name=='$credName'].subject | [0]", '--output', 'tsv')
         if ($dry) {
             Write-Host "[dry-run] credential file $credName.json = $body"
-            Write-Host "[dry-run] az ad app federated-credential create --id $appId --parameters <file>  (unless it exists)"
+            Write-Host "[dry-run] az ad app federated-credential delete --id $appId --federated-credential-id $credName  (only if it exists with another subject)"
+            Write-Host "[dry-run] az ad app federated-credential create --id $appId --parameters <file>  (unless it exists with this subject)"
         }
-        elseif ($exists) { Write-Host "Federated credential '$credName' exists." }
+        elseif ("$current".Trim() -eq $subject) { Write-Host "Federated credential '$credName' exists." }
         else {
+            if ("$current".Trim()) {
+                Write-Host "Replacing federated credential '$credName': its subject '$("$current".Trim())' differs from '$subject'."
+                Invoke-Az -Arguments @('ad', 'app', 'federated-credential', 'delete', '--id', $appId,
+                    '--federated-credential-id', $credName) | Out-Null
+            }
             Set-Content -Path $file -Value $body -Encoding ascii
             Invoke-Az -Arguments @('ad', 'app', 'federated-credential', 'create', '--id', $appId,
                 '--parameters', $file) | Out-Null

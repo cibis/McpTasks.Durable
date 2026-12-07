@@ -208,13 +208,17 @@ Assert-True ((Read-Text 'deploy/azure/modules/sql-databases.bicep') -match '@max
 
 Write-Host '== bootstrap dry run (CLD-011)'
 function global:az { throw 'az must not be called in a dry run' }
-$out = (& (Join-Path $PSScriptRoot 'Initialize-AzureCi.ps1') -GitHubOwner own -GitHubRepo rep -SubscriptionId 00000000-0000-0000-0000-000000000000 -Location westeurope -BudgetEmails a@example.invalid *>&1 | Out-String)
+$out = (& (Join-Path $PSScriptRoot 'Initialize-AzureCi.ps1') -GitHubOwner own -GitHubRepo rep -OwnerId 111 -RepositoryId 222 -SubscriptionId 00000000-0000-0000-0000-000000000000 -Location westeurope -BudgetEmails a@example.invalid *>&1 | Out-String)
 Remove-Item -Path "Function:/az" -ErrorAction SilentlyContinue
 Assert-True ($out -match 'DRY RUN') 'dry run by default'
 Assert-True ($out -match 'federated-credential create' -and $out -match 'role assignment create' -and $out -match 'budget') 'dry run lists app, credentials, role and budget'
 Assert-True ($out -notmatch 'must not be called') 'dry run calls no az command'
 Assert-True ($out -match '--condition' -and $out -match 'roleAssignments/write' -and $out -match 'ServicePrincipal' -and $out -match 'Key Vault Crypto Service Encryption User') 'dry run shows the role assignment condition (CLD-044)'
+Assert-True ($out.Contains('repo:own@111/rep@222:environment:azure"') -and $out.Contains('repo:own@111/rep@222:environment:azure-teardown"')) 'dry run: the credential subjects are the immutable form repo:<owner>@<id>/<repo>@<id>:environment:<env> for azure and azure-teardown (CLD-011)'
+Assert-True ($out -notmatch 'repo:own/rep' -and $out -match 'federated-credential delete') 'dry run: no plain-form subject; a credential with another subject is deleted and recreated (CLD-011)'
 $init = Read-Text 'eng/azure/Initialize-AzureCi.ps1'
+Assert-True ($init -notmatch 'repo:\$GitHubOwner/' -and $init -match 'api\.github\.com/repos/\$GitHubOwner/\$GitHubRepo' -and $init -match 'throw "Cannot read the numeric ids' -and $init -match '\$OwnerId' -and $init -match '\$RepositoryId') 'the subject is never built from the plain names; ids come from the GitHub API or -OwnerId/-RepositoryId, and failing to get them throws (CLD-011)'
+Assert-True ($init -match "'federated-credential', 'delete'" -and $init -match '-eq \$subject') 'an existing credential with the same subject is left alone, one with another subject is replaced (CLD-011)'
 Assert-True ($init -match "--condition \`$condition --condition-version 2\.0") 'the role assignment is created only with the condition'
 $iCreate = $init.IndexOf("'role', 'definition', 'create'"); $iList = $init.IndexOf("'role', 'assignment', 'list'")
 Assert-True ($iCreate -ge 0 -and $iList -gt $iCreate -and $init -match 'if \(-not \$roleExists\)') 'the role definition is created before the first lookup of an assignment by role name, which az fails on when the role is missing (CLD-011)'
