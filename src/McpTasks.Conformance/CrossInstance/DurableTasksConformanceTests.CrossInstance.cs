@@ -12,6 +12,32 @@ public abstract partial class DurableTasksConformanceTests<TFixture>
     // Detection takes the lease (10 s) and a reaper tick, after a new leader's grace period.
     private static readonly TimeSpan CrashDeadline = TimeSpan.FromSeconds(60);
 
+    // A crash test that times out explains itself: the fixture's view of the database is appended.
+    private async Task<TaskView> WaitForFailedAfterCrashAsync(McpConnection connection, string taskId)
+    {
+        try
+        {
+            return await connection.WaitForStatusAsync(taskId, TaskView.Failed, CrashDeadline);
+        }
+        catch (Xunit.Sdk.XunitException failure)
+        {
+            string diagnostics;
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                diagnostics = await Fixture.DescribeStateAsync(limit.Token);
+            }
+            catch (Exception error) when (error is not OperationCanceledException || !TestContext.Current.CancellationToken.IsCancellationRequested)
+            {
+                diagnostics = "(diagnostics failed: " + error.Message + ")";
+            }
+
+            throw new Xunit.Sdk.XunitException(
+                failure.Message + Environment.NewLine + "Diagnostics after the crash:" + Environment.NewLine + diagnostics,
+                failure);
+        }
+    }
+
     [Fact]
     [Trait("Req", "CNF-003")]
     [Trait("Req", "PRO-040")]
@@ -100,7 +126,7 @@ public abstract partial class DurableTasksConformanceTests<TFixture>
         var b = (await StartAsync("b")).Connect(Caller.Alice);
 
         await Fixture.CrashAsync(serverA.Instance, TestContext.Current.CancellationToken);
-        var failed = await b.WaitForStatusAsync(created.TaskId, TaskView.Failed, CrashDeadline);
+        var failed = await WaitForFailedAfterCrashAsync(b, created.TaskId);
 
         Assert.Equal("a", run.Instance);
         Assert.Null(failed.Result);
@@ -132,7 +158,7 @@ public abstract partial class DurableTasksConformanceTests<TFixture>
         (await b.CancelAsync(toCancel.TaskId)).RequireResult();
         var cancelled = await b.ReadAsync(toCancel.TaskId);
         // The reaper has run once the other task of the crashed instance has failed.
-        await b.WaitForStatusAsync(orphan.TaskId, TaskView.Failed, CrashDeadline);
+        await WaitForFailedAfterCrashAsync(b, orphan.TaskId);
 
         Assert.Equal(TaskView.Cancelled, cancelled.Status);
         Assert.Equal(TaskView.Cancelled, (await b.ReadAsync(toCancel.TaskId)).Status);
