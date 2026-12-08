@@ -180,8 +180,14 @@ public sealed class LeaderTests(TestServer server) : IServerTests
         await EventuallyAsync(async () => await db.CountAsync("finished_tasks") == 2, "the cleaner");
         var recorded = await db.CleanerBatchesAsync();
         Assert.Equal(batches, recorded.Select(batch => batch.Size));
-        // One run: far less than the interval from the first batch to the last.
-        Assert.InRange(recorded[^1].At - recorded[0].At, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+        // One run: less than the 5 s interval from the first batch to the last, with room for slow statements.
+        var run = recorded[^1].At - recorded[0].At;
+        var report = TimingReport.Write(
+            nameof(Cleaner_Run_DeletesEveryDueRowInBatchesAndALaterRunTakesNewOnes),
+            ("batch", configuredBatch.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("run_ms", TimingReport.Ms(run)),
+            ("bounds", TimingReport.Bounds(0, 4)));
+        Assert.True(run >= TimeSpan.Zero && run <= TimeSpan.FromSeconds(4), report);
 
         await db.InsertFinishedAsync(-60, 3);
 

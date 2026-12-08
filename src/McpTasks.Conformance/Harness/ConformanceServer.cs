@@ -15,6 +15,8 @@ internal sealed class ConformanceServer : IAsyncDisposable
     // Also bounds the stop of an instance that was cut off from the database.
     private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
 
+    private static readonly TimeSpan ShutdownMargin = TimeSpan.FromSeconds(1);
+
     private readonly WebApplication _app;
     private readonly HttpClient _http = new() { Timeout = Eventually.Deadline };
     private readonly Uri _endpoint;
@@ -83,14 +85,19 @@ internal sealed class ConformanceServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _http.Dispose();
-        using var limit = new CancellationTokenSource(ShutdownTimeout);
+        // The host cuts the stop short by itself after ShutdownTimeout; this token is only a backstop with a
+        // margin, so the cancellation never depends on which of two equal timers fires first.
+        using var limit = new CancellationTokenSource(ShutdownTimeout + ShutdownMargin);
+        var started = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             await _app.StopAsync(limit.Token);
         }
-        catch (Exception error) when (limit.IsCancellationRequested && IsCancellation(error))
+        catch (Exception error) when (started.Elapsed >= ShutdownTimeout - ShutdownMargin && IsCancellation(error))
         {
-            // An instance without a database cannot finish its drain within the limit (CTL-044).
+            // An instance without a database cannot finish its drain within the limit (CTL-044). Decided by
+            // measured elapsed time, not by a token state that a delayed timer callback may not have set yet.
+            // A cancellation well before the limit, or any other failure, still surfaces.
         }
 
         await _app.DisposeAsync();

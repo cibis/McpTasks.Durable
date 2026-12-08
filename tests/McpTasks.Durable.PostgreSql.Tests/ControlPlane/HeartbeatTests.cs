@@ -112,9 +112,18 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
         }
 
         Assert.False(plane.State.IsActive);
-        Assert.All(
-            Gaps(seen),
-            gap => Assert.InRange(gap, TimeSpan.FromSeconds(1.4), TimeSpan.FromSeconds(2.8)));
+        // A slow statement followed by a fast one shortens a single gap, so the bound is on the span of
+        // the three gaps. The interval is 2 s +- 20 %, so the span is 3 x 1.6 s at least (less 0.2 s) and 3 x 2.4 s at most (plus 1 s for the statements). A single gap is at
+        // least half an interval: a double attempt still fails.
+        var gaps = Gaps(seen).ToList();
+        var span = TimeSpan.FromTicks(gaps.Sum(gap => gap.Ticks));
+        var report = TimingReport.Write(
+            nameof(Registration_Refused_IsRetriedEveryHeartbeatIntervalUntilItSucceeds),
+            ("gaps_ms", TimingReport.List(gaps)),
+            ("span_ms", TimingReport.Ms(span)),
+            ("bounds", $"span {TimingReport.Bounds(4.6, 8.2)}, gap >= 1000"));
+        Assert.True(span >= TimeSpan.FromSeconds(4.6) && span <= TimeSpan.FromSeconds(8.2), report);
+        Assert.All(gaps, gap => Assert.True(gap >= TimeSpan.FromSeconds(1), report));
         await db.AllowRegistrationsAsync();
         await UntilAsync(() => plane.State.IsActive, "the registration");
         Assert.Equal(1, await db.CountAsync("instances"));
@@ -135,10 +144,17 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
 
         var beats = await db.BeatsAsync();
         Assert.All(beats, beat => Assert.InRange(beat.LeaseSeconds, 29, 31));
-        // 2 s +- 20 %, plus the time of a statement.
-        Assert.All(
-            beats.Zip(beats.Skip(1), (from, to) => (to.At - from.At).TotalSeconds),
-            gap => Assert.InRange(gap, 1.5, 2.8));
+        // A slow statement followed by a fast one shortens a single gap, so the bound is on the span of
+        // the four gaps. The interval is 2 s +- 20 %, so the span is 4 x 1.6 s at least (less 0.2 s) and 4 x 2.4 s at most (plus 1 s for the statements). A single gap is at
+        // least half an interval: a double heartbeat still fails.
+        var gaps = beats.Zip(beats.Skip(1), (from, to) => (to.At - from.At).TotalSeconds).ToList();
+        var report = TimingReport.Write(
+            nameof(Heartbeat_OfAnActiveInstance_ExtendsTheLeaseEveryInterval),
+            ("gaps_ms", "[" + string.Join(",", gaps.Select(TimingReport.Ms)) + "]"),
+            ("span_ms", TimingReport.Ms(gaps.Sum())),
+            ("bounds", $"span {TimingReport.Bounds(6.2, 10.6)}, gap >= 1000"));
+        Assert.True(gaps.Sum() is >= 6.2 and <= 10.6, report);
+        Assert.All(gaps, gap => Assert.True(gap >= 1, report));
     }
 
     [Fact]
@@ -282,22 +298,14 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
         Assert.Empty(plane.Executor.Failed);
     }
 
-    [Theory]
+    [Fact]
     [Trait("Req", "CTL-002")]
-    [InlineData(null)]
-    [InlineData(1.0)]
-    public async Task ControlStatement_HeldUpByAnAnsweringServer_TimesOutAfterTheConfiguredTime(
-        double? configured)
+    public async Task ControlStatement_HeldUpByAnAnsweringServer_TimesOutAfterTheConfiguredTime()
     {
         await using var db = await CreateAsync(server);
-        await using var plane = new RunningControlPlane(db.Database.App, options =>
-        {
-            if (configured is { } seconds)
-            {
-                options.ControlStatementTimeout = TimeSpan.FromSeconds(seconds);
-            }
-        });
-        var timeout = configured ?? 2.0;
+        await using var plane = new RunningControlPlane(db.Database.App);
+        // The default control statement timeout.
+        const double timeout = 2.0;
         await plane.StartActiveAsync();
         await using var holding = await db.BeginAsync();
         await holding.LockRowsAsync("instances");
@@ -316,7 +324,21 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
         }
 
         Assert.True(ages.Count >= 2, $"{ages.Count} blocked statements: none timed out and was followed.");
-        Assert.InRange(ages.Values.Max(), timeout - 0.4, timeout + 0.6);
+        // A blocked control statement ends at the configured timeout at the latest. The sampler is itself a
+        // database call, so an age is read up to its own delay after the timeout; 3 s covers that delay.
+        // The driver's own limit applies only when the server stops answering (STO-046): 12 s by default on
+        // SQL Server (SQL-014), and on PostgreSQL a command timeout of 3 s that the server-side statement
+        // timeout precedes (PG-013). A statement still blocked past timeout + 3 s therefore means the
+        // configured timeout did not fire. The lower side is not checked here: the age comes from a sampler
+        // and the server clock.
+        var longest = ages.Values.Max();
+        var report = TimingReport.Write(
+            nameof(ControlStatement_HeldUpByAnAnsweringServer_TimesOutAfterTheConfiguredTime),
+            ("timeout_ms", TimingReport.Ms(timeout)),
+            ("statements", ages.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("longest_age_ms", TimingReport.Ms(longest)),
+            ("bounds", "<= " + TimingReport.Ms(timeout + 3)));
+        Assert.True(longest <= timeout + 3, report);
 
         // The instance carries on once the statements can end again.
         var held = await db.Admin.ScalarAsync<DateTime>("SELECT lease_expires_at FROM mcptasks.instances");

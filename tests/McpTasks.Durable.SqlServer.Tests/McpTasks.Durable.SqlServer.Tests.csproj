@@ -39,6 +39,7 @@
     <Compile Include="$(SharedTests)\Provider\CancellationTests.cs" Link="Shared\CancellationTests.cs" />
     <Compile Include="$(SharedTests)\Provider\TelemetryDiagnosticsTests.cs" Link="Shared\TelemetryDiagnosticsTests.cs" />
     <Compile Include="$(SharedTests)\ControlPlane\RunningControlPlane.cs" Link="Shared\RunningControlPlane.cs" />
+    <Compile Include="$(SharedTests)\ControlPlane\TimingReport.cs" Link="Shared\TimingReport.cs" />
     <Compile Include="$(SharedTests)\ControlPlane\HeartbeatTests.cs" Link="Shared\HeartbeatTests.cs" />
     <Compile Include="$(SharedTests)\ControlPlane\InstanceLoopTests.cs" Link="Shared\InstanceLoopTests.cs" />
     <Compile Include="$(SharedTests)\ControlPlane\LeaderTests.cs" Link="Shared\LeaderTests.cs" />

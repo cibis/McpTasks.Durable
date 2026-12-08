@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using McpTasks.Durable.Storage.Contracts;
 using McpTasks.Durable.Tests.Fakes;
 
@@ -34,21 +35,45 @@ public sealed class AbandonedPollTests
         plane.Registry.Add(running);
         await plane.StartActiveAsync();
 
-        await plane.RunUntilMoreAsync(Calls.Poll, 5);
-        await plane.SettleAsync();
-
-        var polls = plane.Log.Of(Calls.Poll);
-        var handed = plane.Log.Of(Calls.TryFailAbandoned);
-        Assert.All(
-            Failed(plane),
-            call => Assert.Equal((abandoned, plane.State.InstanceId), call));
-        for (var i = 0; i < polls.Count - 1; i++)
+        for (var tick = 0; tick < 5; tick++)
         {
-            Assert.Single(
-                handed,
-                call => call.Sequence > polls[i].Sequence && call.Sequence < polls[i + 1].Sequence);
+            var handedBefore = plane.Log.Count(Calls.TryFailAbandoned);
+
+            // One tick: the clock moves until exactly one more poll has started.
+            await plane.RunUntilMoreAsync(Calls.Poll, 1);
+            await plane.SettleAsync();
+
+            // The poll has started, but the hand-over of its result may not be logged yet: wait for
+            // it in real time, without moving the clock, so that no further poll can start.
+            var limit = Stopwatch.StartNew();
+            while (plane.Log.Count(Calls.TryFailAbandoned) <= handedBefore
+                && limit.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                await Task.Delay(5, TestContext.Current.CancellationToken);
+            }
+
+            await plane.SettleAsync();
+
+            var report = Report(plane, tick);
+            var handed = plane.Log.Of(Calls.TryFailAbandoned);
+            Assert.True(
+                handed.Count == handedBefore + 1,
+                $"Tick {tick} handed over {handed.Count - handedBefore} tasks, expected 1. {report}");
+            var call = handed[handedBefore];
+            Assert.True(
+                call.Argument<Guid>(0) == abandoned,
+                $"Tick {tick} handed over {call.Argument<Guid>(0)}, expected the abandoned task {abandoned} (running: {running}). {report}");
+            Assert.True(
+                call.Argument<Guid>(1) == plane.State.InstanceId,
+                $"Tick {tick} handed over for instance {call.Argument<Guid>(1)}, expected {plane.State.InstanceId}. {report}");
         }
     }
+
+    /// <summary>The sequence of every poll and hand-over so far, and the state of the instance now.</summary>
+    private static string Report(ControlPlaneHarness plane, int tick) =>
+        $"Tick={tick}; polls at [{string.Join(", ", plane.Log.Of(Calls.Poll).Select(c => c.Sequence))}]; "
+        + $"TryFailAbandoned at [{string.Join(", ", plane.Log.Of(Calls.TryFailAbandoned).Select(c => c.Sequence))}]; "
+        + $"IsActive={plane.State.IsActive}; IsFenced={plane.State.IsFenced}; InstanceId={plane.State.InstanceId}.";
 
     [Fact(Timeout = _timeout)]
     [Trait("Req", "CTL-050")]

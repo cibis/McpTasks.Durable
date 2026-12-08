@@ -99,14 +99,22 @@ internal sealed partial class ProviderDatabase
     public Task<DateTime> NowAsync() => Admin.ScalarAsync<DateTime>("SELECT now()");
 
     /// <summary>Inserts finished rows whose <c>delete_after</c> is this many seconds from now.</summary>
-    public Task<int> InsertFinishedAsync(int secondsToDelete, int count = 1) =>
-        Admin.ExecuteAsync(
-            "INSERT INTO mcptasks.finished_tasks (task_id, owner_issuer, owner_subject, tool_name, status, " +
-            "created_at, queued_ms, ended_at, result_expires_at, delete_after) " +
-            "SELECT gen_random_uuid(), 'i', 's', 't', 'completed', now(), 0, now(), now(), " +
-            "now() + make_interval(secs => $1) FROM generate_series(1, $2)",
-            (double)secondsToDelete,
-            count);
+    public async Task<int> InsertFinishedAsync(int secondsToDelete, int count = 1)
+    {
+        var inserted = 0;
+        for (var left = count; left > 0; left -= 50_000)
+        {
+            inserted += await Admin.ExecuteAsync(
+                "INSERT INTO mcptasks.finished_tasks (task_id, owner_issuer, owner_subject, tool_name, status, " +
+                "created_at, queued_ms, ended_at, result_expires_at, delete_after) " +
+                "SELECT gen_random_uuid(), 'i', 's', 't', 'completed', now(), 0, now(), now(), " +
+                "now() + make_interval(secs => $1) FROM generate_series(1, $2)",
+                (double)secondsToDelete,
+                Math.Min(left, 50_000));
+        }
+
+        return inserted;
+    }
 
     /// <summary>Inserts copies of an active task under new ids.</summary>
     public Task<int> CopyTaskAsync(Guid task, int copies) =>
