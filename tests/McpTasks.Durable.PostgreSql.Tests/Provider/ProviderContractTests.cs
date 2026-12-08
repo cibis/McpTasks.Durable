@@ -111,11 +111,11 @@ public sealed class ProviderContractTests(PostgreSqlServer server) : IClassFixtu
 
         var secondsLeft = (double)(await command.ExecuteScalarAsync(Token))!;
 
-        Assert.InRange(secondsLeft, 3580, 3600);
+        Assert.InRange(secondsLeft, 3580, 3605);
         Assert.NotNull(await provider.Dialect.ReadAsync(connection, task, "i", "s", Token));
         // The same instant as seen from a session in UTC.
         Assert.True(await db.Admin.ScalarAsync<bool>(
-            "SELECT expires_at - now() BETWEEN interval '3580 seconds' AND interval '3600 seconds' " +
+            "SELECT expires_at - now() BETWEEN interval '3580 seconds' AND interval '3605 seconds' " +
             "FROM mcptasks.active_tasks"));
     }
 

@@ -142,8 +142,10 @@ public sealed class MigrationTests(SqlServerServer server) : IServerTests
 
         var failure = await Assert.ThrowsAnyAsync<Exception>(() => provider.ApplySchemaAsync(Token));
 
-        // After about a minute.
-        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(40), TimeSpan.FromSeconds(100));
+        // Migrate waits for the blocked ALTER DATABASE, a limit of about a minute. The lower side only
+        // checks that it waited for a substantial part of its limit, because the server's timers set
+        // the time.
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(100));
         TestContext.Current.TestOutputHelper?.WriteLine(failure.Message);
         Assert.Matches("(?i)(in use|session|connection|exclusive)", failure.Message);
         // The same session still answers, in a database without the schema.

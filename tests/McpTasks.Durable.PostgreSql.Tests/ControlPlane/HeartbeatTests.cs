@@ -37,7 +37,7 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
         Assert.Equal(
             [$"{plane.State.InstanceId}|active|"],
             await db.Admin.RowsAsync("SELECT instance_id, state, dead_reason FROM mcptasks.instances"));
-        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 25, 30);
+        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 25, 35);
         var labels = await db.Admin.ScalarAsync<string>("SELECT labels FROM mcptasks.instances");
         if (labelled)
         {

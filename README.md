@@ -5,14 +5,6 @@ Durable [MCP Tasks](https://modelcontextprotocol.io) for .NET. A queue in your d
 work quickly and clearly, and cross-instance cancellation — with the database as the only
 dependency.
 
-> **Status: preview in preparation, not on NuGet yet.** The core library, both database providers, the
-> conformance suite, the sample servers, the Docker Compose deployments and the Azure tooling (Bicep, scripts,
-> on-demand developer environments, GitHub workflows, release pipeline) are written. The `pr` workflow runs on
-> every pull request; the Azure test tiers (fast and full) have passed on a hosted runner, the release pipeline
-> has not published yet, and no package is on NuGet, so the `dotnet add package` commands below work only after the first release. The project
-> template is not written; Kubernetes is not supported. Open points: [docs/known-issues.md](docs/known-issues.md). The architecture is
-> [v1.4](docs/architecture/README.md).
-
 ## Why
 
 The official C# MCP SDK ships an in-memory task store. Behind a load balancer, a task created

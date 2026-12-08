@@ -6,7 +6,7 @@ main path is the on-demand environment (section 20): one command creates it, one
 Verified against Azure with a developer's own login (Canada East): the on-demand environment (Start, Stop, Show), the
 image build in Azure Container Registry, the hosting profile, the key ring check, the Azure fast tier, the SQL Server
 provider groups, the system tests LT-L3 and CH-15, the Inspector run and the runtime board. The CI workflows under
-`.github/` have never run on GitHub. Facts marked **(verify)** are unverified. Open issues: `docs/known-issues.md`.
+`.github/`: the workflows `pr` and `azure` (tiers fast and full) have run on GitHub and passed on a hosted runner, and the `release` rehearsal (`workflow_dispatch`, dry run) has run. The release publish step has not run and nothing is published to NuGet. Facts marked **(verify)** are unverified. Open issues: `docs/known-issues.md`.
 Requirements: `docs/specs/cloud.md` (CLD-*).
 
 **This file is checked against the repository.** `powershell -File eng/azure/Test-SetupDocs.ps1` fails when a path,
@@ -304,7 +304,7 @@ Requirements: `docs/specs/cloud.md` CLD-045 to CLD-052. **What is verified** (ag
 `Start-AzureEnv.ps1`, `Stop-AzureEnv.ps1` and `Show-AzureEnv.ps1`, the `hosting` profile
 with the image built in Azure (20.11), the key ring check `eng/azure/Test-KeyRingProtected.ps1` (passes on a real ring),
 the Azure fast tier, the SQL Server provider test groups, the system tests LT-L3 and CH-15 and the runtime board
-(section 22). **Not verified:** the CI workflows have never run on GitHub (this includes the sweeper workflow of 20.9). The
+(section 22). **Verified on GitHub:** the workflows `pr`, `azure` (tiers fast and full, hosted runner) and the `release` rehearsal (dry run) have run and passed, with the OIDC CI identity. **Not verified:** the release publish step (tag push and approval of `nuget-publish`) has not run, nothing is published to NuGet, the Azure system-scenario stage (AZURE_STAGE2) has not run, and the sweeper workflow of 20.9 is unverified **(verify)**. The
 sample outputs below are composed from the scripts' messages, not captured transcripts; command sequences marked
 **(verify)** are unverified in the form written here, and so is any other fact marked so.
 `-DryRun` prints every `az` command and runs none.
@@ -692,7 +692,7 @@ here on purpose) or you lack `Microsoft.KeyVault/locations/deletedVaults/purge/a
 `purpose=mcptasks-dev` whose `expires` tag is more than **12 hours** in the past (the grace period, `-DevGraceHours`,
 default 12, so that an environment in use is not deleted at the minute it expires; a CI group has none). It purges soft-deleted vaults of
 both kinds. The repository's workflow `.github/workflows/azure-sweeper.yml` is written to run it hourly with the
-**CI identity**; it has never run on GitHub **(verify)**. Conditions:
+**CI identity**; the CI identity works in the `azure` workflow runs, the sweeper workflow itself is unverified on GitHub **(verify)**. Conditions:
 
 - It acts **only in the subscription its identity is in**. The sweeper is a safety net for your environments only when
   the CI identity runs it in the **same subscription**: then an environment with `-ExpiresHours 8` is deleted at the
