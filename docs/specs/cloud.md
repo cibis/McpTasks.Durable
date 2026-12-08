@@ -6,7 +6,7 @@ the NuGet release pipeline, and the Azure guide for developers (`deploy/azure/SE
 Nothing here is run against a real account by agents; every row is verified locally (`Test-AzureScripts.ps1`,
 `az bicep build` and `lint`, YAML parse) or by review, and a run against Azure is done by a person. The on-demand
 environment, the hosting profile, the Azure tests and the runtime board are verified against Azure with a developer's
-own login; the GitHub workflows have never run, and rows marked (verify) are unverified.
+own login; the GitHub workflows `pr`, `azure` and the `release` rehearsal have run and passed, the release publish step has not run, and rows marked (verify) are unverified.
 Instructions for configuring CI, GitHub, GitHub Actions or NuGet publishing are not part of the repository's
 documentation (user decision); what the workflows and the release pipeline do is specified here.
 

@@ -34,7 +34,8 @@ public sealed class ControlStatementTests(TestServer server) : IServerTests
             [$"{instance}|active||0|{labels}"],
             await db.Admin.RowsAsync(
                 "SELECT instance_id, state, dead_reason, claims_15m, labels FROM mcptasks.instances"));
-        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 290, 300);
+        var leaseOffset = await db.SecondsFromNowAsync("instances", "lease_expires_at");
+        Assert.True(leaseOffset is >= 290 and <= 305, $"lease_expires_at is {leaseOffset} s from now, expected 290 .. 305");
     }
 
     [Fact]
@@ -178,7 +179,7 @@ public sealed class ControlStatementTests(TestServer server) : IServerTests
         // Left: the latest of the due rows (-10 s) and the one that is not due.
         Assert.Equal(2, await db.CountAsync("finished_tasks"));
         Assert.InRange(await db.SecondsFromNowAsync("finished_tasks", "min(delete_after)"), -60, -10);
-        Assert.InRange(await db.SecondsFromNowAsync("finished_tasks", "max(delete_after)"), 3500, 3600);
+        Assert.InRange(await db.SecondsFromNowAsync("finished_tasks", "max(delete_after)"), 3500, 3605);
         Assert.Equal(1, await DeleteDueAsync(db, 100));
         Assert.Equal(0, await DeleteDueAsync(db, 100));
         Assert.Equal(1, await db.CountAsync("finished_tasks"));

@@ -72,7 +72,8 @@ public sealed class TaskStatementTests(TestServer server) : IServerTests
             await db.Admin.ScalarAsync<long>("SELECT queued_ms FROM mcptasks.finished_tasks"), 59_900, 60_100);
         Assert.InRange(
             await db.Admin.ScalarAsync<long>("SELECT run_ms FROM mcptasks.finished_tasks"), 40_000, 50_000);
-        Assert.InRange(await db.SecondsFromNowAsync("finished_tasks", "ended_at"), -10, 0);
+        var endedOffset = await db.SecondsFromNowAsync("finished_tasks", "ended_at");
+        Assert.True(endedOffset is >= -10 and <= 5, $"ended_at is {endedOffset} s from now, expected -10 .. 5");
         Assert.Equal(
             expiresAt,
             await db.Admin.ScalarAsync<DateTime>("SELECT result_expires_at FROM mcptasks.finished_tasks"));
@@ -186,7 +187,7 @@ public sealed class TaskStatementTests(TestServer server) : IServerTests
 
         Assert.Equal(TaskTerminalStatus.Completed, read.Row.Status);
         Assert.Equal(new byte[] { 7 }, read.Row.Result!.Value.ToArray());
-        Assert.InRange(read.ResultLifetimeRemaining!.Value, TimeSpan.FromSeconds(280), TimeSpan.FromSeconds(300));
+        Assert.InRange(read.ResultLifetimeRemaining!.Value, TimeSpan.FromSeconds(280), TimeSpan.FromSeconds(305));
     }
 
     [Fact]

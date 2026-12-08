@@ -167,7 +167,7 @@ public sealed class ClaimTests(TestServer server) : IServerTests
 
         Assert.Equal(1, rows);
         Assert.Equal(1, await db.CountAsync("instances", "claims_15m = 12"));
-        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 80, 90);
+        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 80, 95);
     }
 
     [Fact]

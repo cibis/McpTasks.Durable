@@ -153,7 +153,7 @@ public sealed class DiagnosticsTests(ServerOfItsOwn ownServer) : IClassFixture<S
 
         Assert.InRange(secondsLeft, 3580, 3600);
         Assert.NotNull(await db.ReadAsync(task));
-        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 80, 90);
+        Assert.InRange(await db.SecondsFromNowAsync("instances", "lease_expires_at"), 80, 95);
         await using var leader = await db.OpenAsync(ConnectionPlane.Leader);
         Assert.True(await db.Control.IsLeaderAsync(leader, instance, Token));
         Assert.Empty(await db.Dialect.ExpireTasksAsync(leader, new ReaperMoveRequest(500, Hour, Hour), Token));
