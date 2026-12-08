@@ -82,6 +82,22 @@ Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 for stage 2 at the default
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2 -BudgetUsd 1.20
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 with a deliberately raised budget'
 
+Write-Host '== script invocations in azure.yml (typo class: glued flags)'
+$azureYmlLines = (Read-Text '.github/workflows/azure.yml') -split "`r?`n"
+$dbCalls = @($azureYmlLines | Where-Object { $_ -match 'New-RunDatabase\.ps1' })
+Assert-True ($dbCalls.Count -ge 1) 'azure.yml invokes New-RunDatabase.ps1'
+foreach ($call in $dbCalls) {
+    Assert-True ($call -cmatch '(^|\s)-Sku\s+(S0|S1|S2)(\s|$)') "New-RunDatabase.ps1 call has -Sku S0, S1 or S2 as its own token: $($call.Trim())"
+}
+$glued = @()
+foreach ($line in ($azureYmlLines | Where-Object { $_ -match '\.ps1(\s|$)' })) {
+    foreach ($tok in ($line.Trim() -split '\s+')) {
+        # a value token with a flag glued to its end, e.g. S2-ProbeEgress (script paths and Verb-Noun calls in parentheses are excluded)
+        if ($tok -cmatch '^[A-Za-z0-9][^\s/()]*-[A-Z][A-Za-z]+$' -and $tok -notmatch '\.ps1$') { $glued += $tok }
+    }
+}
+Assert-True ($glued.Count -eq 0) "no script call in azure.yml has a flag glued to a value ($($glued -join ', '))"
+
 Write-Host '== splatting in the workflows'
 $wfText = (Get-ChildItem (Join-Path $repo '.github/workflows') -Filter *.yml | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
 Assert-True ($wfText -notmatch '=\s*@\(\s*''-[A-Za-z]') 'no workflow builds an array of -Param strings (an array splat binds positionally)'
