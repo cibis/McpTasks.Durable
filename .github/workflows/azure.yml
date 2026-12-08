@@ -122,7 +122,7 @@ jobs:
         shell: pwsh
         env:
           RUN_ID: ${{ needs.plan.outputs.run_id }}
-        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase fast -Names fast -Sku S2-ProbeEgress
+        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase fast -Names fast -Sku S2 -ProbeEgress
       - name: Azure fast tier
         shell: pwsh
         run: ./eng/test-azure-fast.ps1
