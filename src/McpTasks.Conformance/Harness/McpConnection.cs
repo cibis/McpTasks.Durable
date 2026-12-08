@@ -46,8 +46,31 @@ internal sealed class McpConnection(HttpClient http, Uri endpoint, Caller caller
     public async Task<TaskView> CreateTaskAsync(
         string tool, string key, JsonObject? arguments = null, bool declareElicitation = true)
     {
+        // A refusal "shed" (PRO-006, PRO-007) is retryable and creates no task: a pool that is cold or a
+        // database that is far away can exceed the 2 s pool wait. The client retries after the stated time,
+        // at most MaxAttempts calls; the last reply is what a failure shows. Other refusals are not retried.
+        const int MaxAttempts = 3;
         var reply = await CallToolAsync(tool, key, arguments, declareElicitation: declareElicitation);
+        for (var attempt = 1; attempt < MaxAttempts && IsShed(reply, out var retryAfter); attempt++)
+        {
+            await Task.Delay(retryAfter, TestContext.Current.CancellationToken);
+            reply = await CallToolAsync(tool, key, arguments, declareElicitation: declareElicitation);
+        }
+
         return RequireTask(reply);
+    }
+
+    private static bool IsShed(McpReply reply, out TimeSpan retryAfter)
+    {
+        retryAfter = TimeSpan.Zero;
+        if (reply.Error?.Data is not JsonObject data || (string?)data["reason"] != "shed")
+        {
+            return false;
+        }
+
+        var seconds = data["retryAfterSeconds"]?.GetValue<int>() ?? 5;
+        retryAfter = TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 60));
+        return true;
     }
 
     /// <summary>Like <see cref="CreateTaskAsync"/>, from a client that also declares one more capability.</summary>
