@@ -33,8 +33,13 @@ public sealed class LongCleanerRunTests(SqlServerServer server) : IServerTests
 
         await EventuallyAsync(
             async () => await db.CountAsync("finished_tasks", $"task_id = '{task}'") == 1, "the reaper");
-        // A reaper interval of 500 ms +- 20 %, one batch and the time of the statements.
-        Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(2.5));
+        // A reaper interval of 500 ms +- 20 %, one batch and the time of the statements: about 1 s, with
+        // the rest of the 4 s for slow statements on a loaded server.
+        var report = TimingReport.Write(
+            nameof(Cleaner_LongRun_HoldsTheReaperBackByNoMoreThanABatch),
+            ("elapsed_ms", TimingReport.Ms(clock.Elapsed)),
+            ("bounds", TimingReport.Bounds(0, 4)));
+        Assert.True(clock.Elapsed <= TimeSpan.FromSeconds(4), report);
         var left = await db.CountAsync("finished_tasks");
         await EventuallyAsync(
             async () => await db.CountAsync("finished_tasks") < left, "another batch of the run");

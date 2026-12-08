@@ -6,8 +6,12 @@ using McpTasks.Durable.Storage.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 
 #if SQLSERVER_TESTS
+using McpTasks.Durable.SqlServer.Tests.ControlPlane;
+
 namespace McpTasks.Durable.SqlServer.Tests.Provider;
 #else
+using McpTasks.Durable.PostgreSql.Tests.ControlPlane;
+
 namespace McpTasks.Durable.PostgreSql.Tests.Provider;
 #endif
 
@@ -121,8 +125,23 @@ public sealed class CancellationTests(TestServer server) : IServerTests
             AssertServerLimit(driver);
         }
 
+        // The lower side only checks that the statement waited on the lock for a substantial part of the
+        // timeout: the elapsed time depends on when the server's and the driver's timers fire. The upper
+        // side is timeout + 6 s, below the client-side limit of every case (SQL-014: S + 10 s on a control
+        // connection, the command timeout + 10 s on a data connection; PG-013: 13 s at the latest), so a
+        // later end means the configured timeout did not fire.
         var timeout = TimeSpan.FromSeconds(timeoutSeconds);
-        Assert.InRange(clock.Elapsed, timeout - TimeSpan.FromMilliseconds(500), timeout + Margin);
+        var lower = timeout / 2;
+        var upper = timeout + 2 * Margin;
+        var elapsed = clock.Elapsed;
+        var report = TimingReport.Write(
+            nameof(SharedStatement_CancelledWhileTheServerHoldsIt_EndsAtTheStatementTimeout),
+            ("statement", statement),
+            ("plane", planeName),
+            ("timeout_ms", TimingReport.Ms(timeout)),
+            ("elapsed_ms", TimingReport.Ms(elapsed)),
+            ("bounds", $"{TimingReport.Ms(lower)}..{TimingReport.Ms(upper)}"));
+        Assert.True(elapsed >= lower && elapsed <= upper, report);
     }
 
     [Theory]

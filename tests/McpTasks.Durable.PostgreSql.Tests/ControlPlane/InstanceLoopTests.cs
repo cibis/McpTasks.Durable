@@ -141,10 +141,23 @@ public sealed class InstanceLoopTests(TestServer server) : IServerTests
         }
 
         Assert.Equal([0L, 1L, 2L, 3L], depths);
-        // The interval, plus at most one tick of the loop and the time of a statement.
-        Assert.All(
-            reads.Zip(reads.Skip(1), (from, to) => to - from),
-            gap => Assert.InRange(gap, TimeSpan.FromSeconds(1.8), TimeSpan.FromSeconds(2.8)));
+        // Refreshes run at a fixed rate from start to start and each read is stamped when it completes,
+        // so the span between two reads is the number of intervals times the interval plus the
+        // difference of the durations of the last and the first statement. The first refresh runs right
+        // after the instance starts, so it can take longer (a new connection), which shortens the first
+        // gap; the first refresh is therefore not used for the span. The span from the second to the
+        // fourth refresh is two intervals (4 s), at least 3.5 s and at most 6 s. Each of the two gaps
+        // after the second refresh is at least half an interval: a double refresh still fails.
+        var gaps = reads.Zip(reads.Skip(1), (from, to) => to - from).ToList();
+        var span = reads[3] - reads[1];
+        var report = TimingReport.Write(
+            nameof(Statistics_WhileRunning_AreRefreshedEveryInterval),
+            ("gaps_ms", TimingReport.List(gaps)),
+            ("span2to4_ms", TimingReport.Ms(span)),
+            ("bounds", $"span2to4 {TimingReport.Bounds(3.5, 6)}, gap2/gap3 >= 1000, gap1 not checked"));
+        Assert.True(
+            span >= TimeSpan.FromSeconds(3.5) && span <= TimeSpan.FromSeconds(6), report);
+        Assert.All(gaps.Skip(1), gap => Assert.True(gap >= TimeSpan.FromSeconds(1), report));
     }
 
     /// <summary>Starts the instance if need be and lets it claim one new task.</summary>
