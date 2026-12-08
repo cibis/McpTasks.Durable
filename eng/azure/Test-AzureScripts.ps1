@@ -338,6 +338,45 @@ Assert-True ($az -match 'azure-system:[\s\S]*?timeout-minutes: 150') 'azure-syst
 Assert-True ($az -notmatch '(?i)restart.{0,20}revision scenario|failover scenario') 'azure.yml promises no stop-a-replica or failover scenario (CLD-028)'
 Assert-True (([regex]::Matches($az, 'Test-KeyRingProtected\.ps1')).Count -eq 2) 'azure.yml verifies the key ring twice: after migrate and after the app is up (CLD-042)'
 Assert-True ($az.IndexOf('Invoke-AzureMigrate.ps1') -lt $az.IndexOf('Test-KeyRingProtected.ps1') -and $az.LastIndexOf('Wait-AzureApp.ps1') -lt $az.LastIndexOf('Test-KeyRingProtected.ps1')) 'the key ring checks come after migrate and after the app wait'
+Assert-True (([regex]::Matches($az, 'New-RunDatabase\.ps1[^\r\n]*-ProbeEgress')).Count -eq 3 -and ([regex]::Matches($az, 'New-RunDatabase\.ps1')).Count -eq 3) 'every New-RunDatabase call of azure.yml probes the runner egress addresses (CLD-065)'
+
+Write-Host '== runner egress addresses (CLD-065)'
+. (Join-Path $PSScriptRoot 'Open-RunnerFirewall.ps1')
+$refuse = { param($ip) [pscustomobject]@{ Ok = $false; Message = "Cannot open server 'sql-x' requested by the login. Client with IP address '$ip' is not allowed to access the server." } }
+$okRes = [pscustomobject]@{ Ok = $true; Message = '' }
+Assert-True ((Get-RefusedAddress "Client with IP address '13.86.110.152' is not allowed to access the server.") -eq '13.86.110.152') 'refusal text: the address is parsed'
+Assert-True ($null -eq (Get-RefusedAddress "Client with IP address '999.1.1.1' is not allowed") -and $null -eq (Get-RefusedAddress "Client with IP address '0.0.0.0' is not allowed") -and $null -eq (Get-RefusedAddress 'Login failed for user x') -and $null -eq (Get-RefusedAddress "Client with IP address '2001:db8::1' is not allowed")) 'refusal text: invalid, 0.0.0.0, IPv6 and other errors give no address'
+Assert-True ((Get-RunnerRuleName 'g3' 2) -ceq 'runner-g3-2') 'extra rule name is runner-<phase>-<n>'
+$script:made = New-Object System.Collections.Generic.List[string]
+$create = { param($name, $ip) $script:made.Add("$name=$ip") }
+$noSleep = { param($s) }
+# addresses A and B refuse until their rule exists, then everything works
+$script:round = 0
+$probeA = { param($c, $p)
+    $script:round++
+    if ($script:round -eq 1) { return @((1..($c - 2) | ForEach-Object { $okRes }) + (& $refuse '198.51.100.1') + (& $refuse '198.51.100.1') + (& $refuse '198.51.100.2')) }
+    return @(1..$c | ForEach-Object { $okRes })
+}
+$r = Invoke-EgressUnblock -Phase 'g3' -Probe $probeA -CreateRule $create -KnownAddresses @('203.0.113.9') -Sleep $noSleep
+Assert-True ($r.Success -and $r.Rules.Count -eq 2 -and $script:made[0] -ceq 'runner-g3-1=198.51.100.1' -and $script:made[1] -ceq 'runner-g3-2=198.51.100.2') 'refused addresses get one rule each, idempotent for repeats'
+$script:made.Clear()
+$r = Invoke-EgressUnblock -Phase 'g3' -Probe { param($c, $p) @(1..$c | ForEach-Object { & $refuse '203.0.113.9' }) } -CreateRule $create -KnownAddresses @('203.0.113.9') -Sleep $noSleep -DeadlineMinutes 0
+Assert-True (-not $r.Success -and $script:made.Count -eq 0 -and $r.Seen -contains '203.0.113.9') 'an address that already has a rule is not created again; a deadline fails the run'
+$script:clock = Get-Date
+$script:probes = 0
+$r = Invoke-EgressUnblock -Phase 'p' -Probe { param($c, $p) $script:probes++; @(1..$c | ForEach-Object { & $refuse '198.51.100.7' }) } -CreateRule $create `
+    -Clock { $script:clock } -Sleep { param($s) $script:clock = $script:clock.AddSeconds(60) } -DeadlineMinutes 6
+Assert-True (-not $r.Success -and $r.Reason -match '6 minutes' -and $script:probes -ge 5 -and $script:probes -le 9) 'with a fake clock the loop stops after the 6 minute deadline'
+$script:made.Clear()
+$script:egN = 0
+$r = Invoke-EgressUnblock -Phase 'p' -Probe { param($c, $p) $script:egN++; @(1..$c | ForEach-Object { & $refuse ("198.51.100." + (($script:egN * 100 + $_) % 250 + 1)) }) } -CreateRule $create -Sleep $noSleep
+Assert-True (-not $r.Success -and $script:made.Count -eq 20 -and $r.Reason -match '20 extra') 'at most 20 extra rules are created'
+$r = Invoke-EgressUnblock -Phase 'p' -Probe { param($c, $p) @(1..($c - 24) | ForEach-Object { & $refuse '198.51.100.3' }) + @(1..24 | ForEach-Object { $okRes }) } -CreateRule { param($a, $b) } -Sleep $noSleep -DeadlineMinutes 0
+Assert-True (-not $r.Success) '24 consecutive successes are not enough (25 are needed)'
+$sum = Format-EgressSummary $r 'p'
+Assert-True ($sum -match 'Refused addresses seen' -and $sum -notmatch '(?i)password') 'the summary lists the refused addresses and nothing secret'
+$orf = Read-Text 'eng/azure/Open-RunnerFirewall.ps1'
+Assert-True ($orf -notmatch '0\.0\.0\.0.{0,40}(create|--start)' -and $orf -notmatch 'Write-Host[^\r\n]*\$conn\b' -and $orf -match 'Write-Mask \$password') 'the probe never opens 0.0.0.0, never prints the connection string, masks the password'
 $settext = Read-Text 'deploy/azure/SETUP.md'
 Assert-True ($settext -notmatch 'No Key Vault is created' -and $settext -match 'purge protection' -and $settext -match 'Crypto Service Encryption User') 'SETUP.md documents the Key Vault, purge protection and the role (CLD-039, CLD-044)'
 Assert-True ($settext -match 'CH-03' -and $settext -match 'LT-L2' -and $settext -match 'does not prove') 'SETUP.md says what the Azure system stage does not prove (CLD-028)'

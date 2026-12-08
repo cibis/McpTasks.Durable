@@ -16,6 +16,7 @@ param(
     [string]$Collation = 'SQL_Latin1_General_CP1_CI_AS',
     [string]$ExportDatabase = '',
     [string]$RunnerIp = '',
+    [switch]$ProbeEgress,
     [switch]$DryRun
 )
 
@@ -34,6 +35,7 @@ if ($DryRun) {
         '--server', $n.SqlServer, '--name', "runner-$Phase", '--start-ip-address', '<runner ip>', '--end-ip-address', '<runner ip>')
     Invoke-Az -DryRun -Arguments @('deployment', 'group', 'create', '--resource-group', $n.ResourceGroup,
         '--name', "dbs-$RunId-$Phase", '--template-file', 'deploy/azure/modules/sql-databases.bicep', '--parameters', '@<file>')
+    if ($ProbeEgress) { & "$PSScriptRoot/Open-RunnerFirewall.ps1" -RunId $RunId -Phase $Phase -DryRun }
     return
 }
 
@@ -68,6 +70,9 @@ try {
 finally {
     if (Test-Path $file) { Remove-Item -Force $file }
 }
+
+# A hosted runner can leave through several public addresses: open the others too, before anything connects (CLD-065).
+if ($ProbeEgress) { & "$PSScriptRoot/Open-RunnerFirewall.ps1" -RunId $RunId -Phase $Phase }
 
 $conn = "Server=tcp:$fqdn,1433;Initial Catalog=$ExportDatabase;User ID=$login;Password=$password;Encrypt=True;TrustServerCertificate=False;Connection Timeout=60;"
 Set-JobEnv -Name 'MCPTASKS_SQLSERVER_CONNECTION' -Value $conn -Secret
