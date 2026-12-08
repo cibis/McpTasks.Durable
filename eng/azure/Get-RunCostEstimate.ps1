@@ -42,10 +42,10 @@ function New-StandardUsage {
         [int]$SystemMinutes = 90, [string]$SystemSku = 'S2')
     $dbs = @()
     if ($Tier -eq 'fast') {
-        $dbs += [pscustomobject]@{ name = 'fast'; sku = 'S1'; hours = 1 }
+        $dbs += [pscustomobject]@{ name = 'fast'; sku = 'S2'; hours = 1 }
         return [pscustomobject]@{ databases = $dbs; containerApps = @(); environmentHours = 0; runnerMinutes = 0 }
     }
-    $dbs += [pscustomobject]@{ name = 'fast'; sku = 'S1'; hours = 1 }
+    $dbs += [pscustomobject]@{ name = 'fast'; sku = 'S2'; hours = 1 }
     for ($i = 1; $i -le $Groups; $i++) { $dbs += [pscustomobject]@{ name = "g$i"; sku = $GroupSku; hours = 1 } }
     $apps = @(); $envHours = 0; $kvOps = 0
     if ($Stage2) {

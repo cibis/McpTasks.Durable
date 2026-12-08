@@ -118,11 +118,11 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Create the database (one S1, one billed hour)
+      - name: Create the database (one S2, one billed hour)
         shell: pwsh
         env:
           RUN_ID: ${{ needs.plan.outputs.run_id }}
-        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase fast -Names fast -Sku S1 -ProbeEgress
+        run: ./eng/azure/New-RunDatabase.ps1 -RunId $env:RUN_ID -Phase fast -Names fast -Sku S2-ProbeEgress
       - name: Azure fast tier
         shell: pwsh
         run: ./eng/test-azure-fast.ps1
@@ -296,7 +296,7 @@ jobs:
           TIER: ${{ needs.plan.outputs.tier }}
           GROUPS_COUNT: ${{ needs.plan.outputs.groups }}
           STAGE2: ${{ needs.plan.outputs.stage2 }}
-          # 1.00 unless the repository deliberately raises it; the stage 2 estimate is 1.12 (CLD-017)
+          # 1.00 unless the repository deliberately raises it; the stage 2 estimate is 1.18 (CLD-017)
           BUDGET: ${{ vars.AZURE_BUDGET_USD || '1.00' }}
         run: |
           # a hashtable: splatting an array binds its items positionally, so '-Tier' would become a value

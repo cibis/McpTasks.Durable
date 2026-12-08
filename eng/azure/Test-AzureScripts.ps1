@@ -59,13 +59,13 @@ Write-Host ("       full run with stage 2 (90 min): {0} USD, {1} databases" -f $
 Assert-True ($st2.DatabaseCount -le 6) 'full run with stage 2 has at most 6 databases'
 Assert-True ($st2.AzureUsd -gt 1.00 -and $st2.AzureUsd -lt 1.20) 'stage 2 at 90 minutes is reported above 1.00 USD (CLD-017: the guard needs a deliberate budget)'
 $st2s1 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemSku 'S1') -Prices $prices
-Assert-True ($st2s1.AzureUsd -le 1.00) "stage 2 with an S1 system database fits 1.00 USD ($($st2s1.AzureUsd))"
+Assert-True ($st2s1.AzureUsd -gt 1.00 -and $st2s1.AzureUsd -lt 1.10) "stage 2 with an S1 system database is reported above 1.00 USD ($($st2s1.AzureUsd))"
 $st2s40 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemMinutes 40) -Prices $prices
 Assert-True ($st2s40.AzureUsd -le 1.00) "stage 2 of 40 minutes fits 1.00 USD ($($st2s40.AzureUsd))"
 $st2long = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemMinutes 150) -Prices $prices
 Assert-True ($st2long.AzureUsd -gt $st2.AzureUsd) 'a longer system stage costs more (started hours of database and environment)'
 $fast = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'fast') -Prices $prices
-Assert-True ([math]::Abs($fast.AzureUsd - 0.0403) -lt 0.0005) 'fast tier is about 0.04 USD'
+Assert-True ([math]::Abs($fast.AzureUsd - 0.1008) -lt 0.0005) 'fast tier (one S2 database) is about 0.10 USD'
 $s3 = [pscustomobject]@{ databases = @(1..5 | ForEach-Object { [pscustomobject]@{ name = "d$_"; sku = 'S3'; hours = 1 } }); containerApps = @(); environmentHours = 0; runnerMinutes = 0 }
 $s3e = Get-RunCostEstimate -Usage $s3 -Prices $prices
 Assert-True ($s3e.AzureUsd -gt 1.00) "five S3 databases exceed the budget ($($s3e.AzureUsd) USD)"
@@ -78,8 +78,8 @@ Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 above the budget'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for the standard full run'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2
-Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 for stage 2 at the default 1.00 budget (estimate 1.12)'
-$null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2 -BudgetUsd 1.15
+Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 for stage 2 at the default 1.00 budget (estimate 1.18)'
+$null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2 -BudgetUsd 1.20
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 with a deliberately raised budget'
 
 Write-Host '== splatting in the workflows'
@@ -87,7 +87,7 @@ $wfText = (Get-ChildItem (Join-Path $repo '.github/workflows') -Filter *.yml | F
 Assert-True ($wfText -notmatch '=\s*@\(\s*''-[A-Za-z]') 'no workflow builds an array of -Param strings (an array splat binds positionally)'
 Assert-True ($wfText -match '\$a\s*=\s*@\{\s*Tier\s*=' -and $wfText -match '\$a\.Groups\s*=\s*\[int\]' -and $wfText -match '\$a\.Stage2\s*=\s*\$true') 'the cost estimate step splats a hashtable'
 $splat = @{ Tier = 'full'; Groups = [int]'4'; Stage2 = $true }
-$splatOut = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splat -BudgetUsd 1.15 *>&1 | Out-String
+$splatOut = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splat -BudgetUsd 1.20 *>&1 | Out-String
 Assert-True ($splatOut -notmatch 'Cannot validate argument' -and $splatOut -match '1\.1') 'the hashtable shape binds Tier, Groups and Stage2 in Get-RunCostEstimate.ps1'
 $splatF = @{ Tier = 'fast' }
 $splatFast = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splatF *>&1 | Out-String
