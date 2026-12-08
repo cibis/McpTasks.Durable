@@ -12,4 +12,4 @@ Each item names the module whose spec changes when it is settled.
 | Q6 | Stored identity | Which identity claims each tool needs to run on another instance, and how long they stay valid while queued, per tool. `AdmissionMaxWait` must not exceed that validity. Today a replayed tool sees only the owner's `iss` and `sub` (PRO-051), so role or scope checks fail on replay. | Protocol, Hosting |
 | Q7 | Failover times | Vary by provider, tier and configuration. The 90 s lease assumes failovers under 70 s; teams measure theirs. | Hosting (defaults), reference |
 | Q8 | Off-peak scale-in | Closed: Kubernetes is not supported (DD-11), so there is no scheduled scale-in job. | reference |
-| Q9 | GitHub repository visibility and NuGet naming | Make reference material public or publish as a release archive; reserve the `McpTasks` prefix on nuget.org. | repo |
+| Q9 | GitHub repository visibility and NuGet naming | Make reference material public or publish as a release archive; apply for the `McpTasks.` prefix reservation on nuget.org after the first release (optional; the first release does not wait for it). | repo |
