@@ -190,7 +190,7 @@ General Azure problems. Problems of the on-demand environment are in section 20.
 | `AuthorizationFailed` in a deployment | Your account lacks an action; the message names it. Check your roles (section 20.2) |
 | `MissingSubscriptionRegistration` | Register the provider (section 3). |
 | `InvalidTemplateDeployment ... ipSecurityRestrictions` or refuses an empty list | `-AllowedIpRanges` is required for the hosting deployment: the sample has no authentication. |
-| `Cannot open server ... client with IP address ... is not allowed` | The firewall rule for your address is missing: `New-RunDatabase.ps1` adds it; run it first, or add a rule (section 20.8). |
+| `Cannot open server ... client with IP address ... is not allowed` | The firewall rule for your address is missing: `New-RunDatabase.ps1` adds it; run it first, or add a rule (section 20.8). In the CI jobs a hosted runner may leave through several addresses: `Open-RunnerFirewall.ps1` (CLD-065) adds one rule `runner-<phase>-<n>` per refused address and lists them in the job summary. |
 | Conformance runs but starts Docker, or `SQL Server container` appears | `MCPTASKS_SQLSERVER_CONNECTION` is unset or the fixtures do not implement the contract (section 2). |
 | `New-GroupMatrix.ps1` fails | `azure-groups.json` missing, empty group, duplicate class, or more than 4 groups (1 fast + 4 groups + 1 system database = the cap of 6 per run). |
 | `Invoke-AzureDown.ps1` fails with a list | A resource remained after the retries. Delete the group by hand (section 12). |
