@@ -8,8 +8,8 @@ dependency.
 > **Status: preview in preparation, not on NuGet yet.** The core library, both database providers, the
 > conformance suite, the sample servers, the Docker Compose deployments and the Azure tooling (Bicep, scripts,
 > on-demand developer environments, GitHub workflows, release pipeline) are written. The `pr` workflow runs on
-> every pull request; the Azure test tiers and the release pipeline have not run yet, and no package is
-> published to NuGet, so the `dotnet add package` commands below work only after the first release. The project
+> every pull request; the Azure test tiers (fast and full) have passed on a hosted runner, the release pipeline
+> has not published yet, and no package is on NuGet, so the `dotnet add package` commands below work only after the first release. The project
 > template is not written; Kubernetes is not supported. Open points: [docs/known-issues.md](docs/known-issues.md). The architecture is
 > [v1.4](docs/architecture/README.md).
 
@@ -137,7 +137,7 @@ add `-WithBoard` to the Inspector scripts (all local modes), or use `Start-Azure
 tiers as locally, a fast one and a full one, against Azure SQL Database and Container Apps, with every
 resource created and removed by code and a cost guard of under 1 USD per full run. PostgreSQL is not
 part of the Azure runs, and Microsoft Entra ID is the only identity provider planned there (Keycloak is
-local only). The scripts are used by hand with your own Azure login; the GitHub Azure workflow is started by hand and has not run its test tiers yet.
+local only). The scripts are used by hand with your own Azure login; the GitHub Azure workflow is started by hand; its fast and full tiers have passed on a hosted runner.
 Developers can create and drop an
 on-demand Azure environment (an Azure SQL database for the SQL Server test suites, or with `-Profile hosting`
 the sample server on Container Apps) with their own `az login`: `.\eng\azure\Start-AzureEnv.ps1 -Name dev1` and

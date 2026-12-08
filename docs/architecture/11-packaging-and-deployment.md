@@ -13,8 +13,8 @@ reference material that users copy and adapt.**
 | `McpTasks.Durable.SqlServer` | nuget.org | SQL Server dialect, schema scripts, migration bundle; depends on Microsoft.Data.SqlClient. `o.UseSqlServer(…)`. |
 | `McpTasks.Conformance` | nuget.org | xUnit suite with Testcontainers for any `IMcpTaskStore`; cross-instance tests; fixtures for both databases. |
 | `McpTasks.Templates` | nuget.org | `dotnet new mcp-tasks-server`. Not in 1.0.0-preview.1 (template content not written, REF-001). |
-| Sample server, Compose | GitHub | Copy and adapt; Compose has a PostgreSQL and a SQL Server profile; chaos and load tests run against both locally. The GitHub Actions workflows exist but have not run yet. |
-| Cloud and host notes | GitHub docs only | Azure Container Apps, systemd, Windows Service. Azure is the only cloud in the plans. Container Apps with Azure SQL and a Key Vault wrapped key ring is exercised by the Azure scripts (`deploy/azure/`), run by hand; no CI run yet. Kubernetes is not supported (DD-11). |
+| Sample server, Compose | GitHub | Copy and adapt; Compose has a PostgreSQL and a SQL Server profile; chaos and load tests run against both locally. The GitHub Actions workflows `pr` and `azure` (tiers fast and full) have run; the release workflow has not published yet. |
+| Cloud and host notes | GitHub docs only | Azure Container Apps, systemd, Windows Service. Azure is the only cloud in the plans. Container Apps with Azure SQL and a Key Vault wrapped key ring is exercised by the Azure scripts (`deploy/azure/`), run by hand and by the GitHub `azure` workflow (tiers fast and full). Kubernetes is not supported (DD-11). |
 
 **Schema has one delivery path** (the bundle is the server's `migrate` command, DD-10): versioned, idempotent SQL scripts, packaged as a migration bundle
 that a migrate job runs before the apps start. There is no schema renaming, no table prefix, no

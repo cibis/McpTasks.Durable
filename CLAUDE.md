@@ -4,8 +4,8 @@ Durable, multi-instance MCP Tasks for .NET: a queue in PostgreSQL or SQL Server 
 claim from, crash detection, cross-instance cancellation. Four NuGet packages in 1.0.0-preview.1 (a fifth, the template, follows in a later preview). **Status: preview in
 preparation** — core, both providers, conformance suite, samples (server, authenticated, runtime board),
 Compose, Inspector end-to-end tools and the Azure part (Bicep, scripts, on-demand developer environments,
-GitHub workflows, release pipeline). The `pr` workflow runs on every pull request; the Azure tiers and the release
-pipeline have not run yet, and nothing is published to NuGet. The template is not written (`docs/known-issues.md`). Kubernetes is not supported (DD-11).
+GitHub workflows, release pipeline). The `pr` workflow runs on every pull request; the Azure tiers (fast and full) have
+passed on a hosted runner, the release pipeline has not published yet, and nothing is published to NuGet. The template is not written (`docs/known-issues.md`). Kubernetes is not supported (DD-11).
 
 ## Load the minimum (progressive discovery)
 
