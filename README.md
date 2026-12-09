@@ -136,6 +136,11 @@ the sample server on Container Apps) with their own `az login`: `.\eng\azure\Sta
 `.\eng\azure\Stop-AzureEnv.ps1 -Name dev1`. The guide, including what is needed on the Azure side, is
 [deploy/azure/SETUP.md](deploy/azure/SETUP.md).
 
+How the sample server runs in Azure: several Container Apps replicas of the same image behind one HTTPS
+ingress, all sharing one Azure SQL database, which is the only point of coordination.
+
+![The sample server on Azure Container Apps: two or more replicas behind one ingress, sharing one Azure SQL database](docs/images/azure-architecture.png)
+
 ## Packages
 
 | Package | Contents |
