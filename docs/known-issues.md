@@ -54,7 +54,7 @@ scenarios; the authenticated sample in Azure. Kubernetes is not supported (DD-11
 
 ## Not verified
 
-- The Azure system-scenario stage (`AZURE_STAGE2`) and the release pipeline's publish step have not run; the Azure `fast` and `full` tiers and the release rehearsal have run on a hosted runner. Nothing is published to NuGet.
+- The Azure system-scenario stage (`AZURE_STAGE2`) has not run; the Azure `fast` and `full` tiers and the release pipeline (rehearsal, publish and verification of the published packages) have run on a hosted runner. 1.0.0-preview.1 is published to NuGet.
 - Microsoft Entra ID as the identity provider, including whether it accepts the MCP Inspector's login request.
 - Azure SQL Managed Instance; PgBouncer; soak, envelope and cleaner catch-up tests; availability-group failover;
   stdio, stateful HTTP and older clients beyond the tests; a second schema version; Linux and macOS.
