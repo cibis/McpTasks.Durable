@@ -9,7 +9,7 @@ Test sessions cannot read implementation under `src/` or `samples/`; they see sp
 | `McpTasks.Durable.PostgreSql.Tests/` | tests | Conformance suite on PostgreSQL + PG-* rows | `docs/specs/postgresql.md`, `docs/specs/conformance.md` |
 | `McpTasks.Durable.SqlServer.Tests/` | tests | Conformance suite on SQL Server + SQL-* rows | `docs/specs/sqlserver.md`, `docs/specs/conformance.md` |
 | `McpTasks.SystemTests/` | system-tests | Chaos CH-01…16, load LT-L1…L8 | `McpTasks.SystemTests/CLAUDE.md` |
-| `McpTasks.AuthenticatedSample.Tests/` | system-tests | The authenticated sample server (`samples/McpTasks.Sample.Authenticated`): rejection cases and owner isolation with real signed tokens from a local issuer; black-box over HTTP | `docs/specs/reference.md` (authentication rows), the sample's README |
+| `McpTasks.AuthenticatedSample.Tests/` | system-tests | The authenticated sample server (`samples/McpTasks.Sample.Authenticated`): rejection cases and owner isolation with real signed tokens from a local issuer; black-box over HTTP; the same tests also run in broker mode (in-memory broker locally, real Service Bus on Azure) | `docs/specs/reference.md` (authentication rows), the sample's README |
 
 Unit tests and provider tests may use internal contracts (the core grants `InternalsVisibleTo` to
 the unit test project and both provider test projects), but only the types in `Contracts/` folders
@@ -57,6 +57,52 @@ dotnet test --project tests/McpTasks.Durable.SqlServer.Tests --no-build --filter
   --filter-class "*.SchemaTests" --filter-class "*.CollationTests"      # the classes of one group
 docker rm -f mcptasks-ext
 ```
+
+## SQL Server tests in broker mode with the real Service Bus (Azure parity)
+
+`McpTasks.Durable.SqlServer.Tests` only (`Database/ServiceBusQueuePairs.cs`). Unset: nothing changes, every
+host runs in polling mode (or with the in-memory broker where a test registers it).
+
+- **`MCPTASKS_SERVICEBUS_NAMESPACE`** set and non-empty (fully qualified, e.g. `<name>.servicebus.windows.net`):
+  every fixture or test that starts server instances registers `AddMcpTasksAzureServiceBus(namespace,
+  <one shared credential>, ...)`: one process-wide `CachedAzureCliCredential` (the `az login` identity, `Database/CachedAzureCliCredential.cs`; a token is kept until 5 minutes before it expires and concurrent callers share one fetch), so it runs in broker mode: the conformance
+  fixture `SqlServerFixture` through its CNF-014 `ConfigureServices` hook, and the provider classes
+  `BrokerModeTests` (trait `Broker=Real`), `HostingStartupTests` and `GuardrailTests`.
+- **`MCPTASKS_SERVICEBUS_QUEUE_PAIRS`**: comma-separated positive numbers; `n` is the pair `work-n` /
+  `signals-n` (`WorkQueueName` / `SignalQueueName` of `AzureServiceBusBrokerOptions`). The runner gives each
+  test process a set disjoint from every other process running at the same time. Unset or empty: the one pair
+  `work` / `signals`. The queues must exist (Bicep, SBR-008); nothing is created at run time.
+- **One pair per deployment.** A deployment (the instances that share a database at one time) holds one pair;
+  two never hold the same pair at once. Holders: each conformance fixture (one per conformance class
+  `StoreTests`, `CrossInstanceTests`, `DurableTests`, from its start to its end, taken after the fixture's own
+  initialization); each `BrokerModeTests` test (its two hosts); `HostingStartupTests` and `GuardrailTests` for
+  the whole class (taken at the first host, inside a test, so after `ExternalClassGate`). With no free pair a
+  holder waits, so a smaller set serializes them. A returned pair is drained first (work queue, `leader`
+  session, the instance sessions it knows; about 7 s).
+- **Pairs per process:** 1 always suffices. In external mode (Azure SQL) classes run one at a time, so a
+  provider group process (g1…g4) uses 1 at most; a conformance process uses 1 at most if the fixture's own
+  external-mode wait is in its initialization, otherwise up to 3 (the extra ones only wait). In container mode
+  (classes in parallel) up to 3 for the conformance classes plus 3 for the three provider classes; fewer only
+  waits.
+- Never point it at the sample server's namespace, and never give two processes running at once the same number.
+
+## Authenticated sample tests in broker mode
+
+`McpTasks.AuthenticatedSample.Tests` runs the local-issuer tests (not `Realm=Keycloak`) in polling mode
+(the sample as a child process) and in broker mode (two instances of the sample hosted in the test process with
+`WebApplicationFactory<Program>`, one shared broker, `ServiceBus:Namespace` unset so the sample registers none).
+Broker mode uses the in-memory broker (the core test fake `InMemorySignalBroker`, linked as source) unless
+`MCPTASKS_SERVICEBUS_NAMESPACE` is set and non-empty; then it registers the real Service Bus broker through the
+sample's `ServiceBus:Namespace`, `ServiceBus:WorkQueueName` and `ServiceBus:SignalQueueName` on one queue pair from
+`MCPTASKS_SERVICEBUS_QUEUE_PAIRS` (same pair rules and exclusive lease as the SQL Server project; the lease code
+is linked from `McpTasks.Durable.SqlServer.Tests/Database/`), the sample's own `DefaultAzureCredential` (the
+`az login` identity; `CachedAzureCliCredential` only drains the pair), and the external Azure SQL database
+`MCPTASKS_SQLSERVER_CONNECTION` (reset and migrated by the fixture exactly as in the SQL Server project's external
+mode; unset: the PostgreSQL container). The Keycloak tests (manual workflow) run in broker mode with the in-memory
+broker only and never on Azure.
+
+On Azure only the tests with the trait `Broker=Real` run (about 49; the project then starts no Docker container and no child process):
+filter `--filter-trait "Broker=Real"`, with all three variables set. The identity needs Service Bus data roles on the namespace.
 
 ## Commands
 

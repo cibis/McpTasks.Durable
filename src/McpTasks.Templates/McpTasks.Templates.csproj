@@ -4,7 +4,7 @@
        Template sources live under content/ and are packed, not compiled. -->
 
   <PropertyGroup>
-    <!-- Not packable while the template content (REF-001) does not exist: 1.0.0-preview.1 ships
+    <!-- Not packable while the template content (REF-001) does not exist: 1.0.0-preview.2 ships
          without this package. With the content, true makes a root-level pack and the release
          include it. -->
     <IsPackable>false</IsPackable>

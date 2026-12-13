@@ -1,10 +1,11 @@
 # McpTasks.Durable
 
 Durable, multi-instance MCP Tasks for .NET: a queue in PostgreSQL or SQL Server that instances
-claim from, crash detection, cross-instance cancellation. Four NuGet packages, published as 1.0.0-preview.1 (a fifth, the template, follows in a later preview). **Status: preview** — core, both providers, conformance suite, samples (server, authenticated, runtime board),
+claim from, crash detection, cross-instance cancellation, and an optional signal broker (Azure Service Bus) that replaces
+polling between instances. Five NuGet packages in 1.0.0-preview.2 (1.0.0-preview.1, with four, is published; the template follows in a later preview). **Status: preview** — core, two providers, the broker (DD-14, DD-15), conformance suite, samples (server, authenticated, runtime board),
 Compose, Inspector end-to-end tools and the Azure part (Bicep, scripts, on-demand developer environments,
 GitHub workflows, release pipeline). The `pr` workflow runs on every pull request; the Azure tiers (fast and full) have
-passed on a hosted runner, and the release pipeline (rehearsal, publish, verification of the published packages) has run there. The template is not written (`docs/known-issues.md`). Kubernetes is not supported (DD-11).
+passed on a hosted runner, and the release pipeline (rehearsal, publish, verification of the published packages) has run there. The Azure tier `broker` runs from local scripts only (no workflow yet). The template is not written (`docs/known-issues.md`). Kubernetes is not supported (DD-11).
 
 ## Load the minimum (progressive discovery)
 
@@ -33,6 +34,7 @@ repo-level session: read anything, edit only repo-level files.
 | telemetry | impl | `src/McpTasks.Durable/Telemetry/CLAUDE.md` |
 | postgresql | impl | `src/McpTasks.Durable.PostgreSql/CLAUDE.md` |
 | sqlserver | impl | `src/McpTasks.Durable.SqlServer/CLAUDE.md` |
+| servicebus | impl | `src/McpTasks.Durable.AzureServiceBus/CLAUDE.md` (Azure-only tests) |
 | reference | impl | `src/McpTasks.Templates/CLAUDE.md` (template, samples, deploy, guides) |
 | cloud | impl | `deploy/azure/CLAUDE.md` (Azure Bicep, GitHub Actions, cloud test scripts, setup instructions) |
 | conformance | test | `src/McpTasks.Conformance/CLAUDE.md` |

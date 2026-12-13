@@ -7,7 +7,9 @@ using Microsoft.Extensions.Hosting;
 namespace McpTasks.Durable.SqlServer.Tests.Schema;
 
 /// <summary>The startup checks of SQL-003 and SQL-004, under the application's login.</summary>
-public sealed class GuardrailTests(SqlServerServer server) : IServerTests
+/// <remarks>The hosts run in broker mode with <c>MCPTASKS_SERVICEBUS_NAMESPACE</c> set (<see cref="ServiceBusQueuePairLease"/>).</remarks>
+public sealed class GuardrailTests(SqlServerServer server, ServiceBusQueuePairLease broker)
+    : IServerTests, IClassFixture<ServiceBusQueuePairLease>
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -78,13 +80,13 @@ public sealed class GuardrailTests(SqlServerServer server) : IServerTests
         await AssertStartupFailsAsync(database);
     }
 
-    private static async Task AssertStartupFailsAsync(TestDatabase database)
+    private async Task AssertStartupFailsAsync(TestDatabase database)
     {
         var messages = (await ChecksAsync(database))
             .Where(finding => finding.Severity == StartupCheckSeverity.Error)
             .Select(finding => finding.Message)
             .ToList();
-        using var host = BuildServer(database.App);
+        using var host = await BuildServerAsync(database.App);
 
         var exception = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Token));
 
@@ -102,20 +104,21 @@ public sealed class GuardrailTests(SqlServerServer server) : IServerTests
     {
         var database = await server.CreateDatabaseAsync();
         await TurnOffAsync(database, "ACCELERATED_DATABASE_RECOVERY =");
-        using var host = BuildServer(database.App);
+        using var host = await BuildServerAsync(database.App);
 
         await host.StartAsync(Token);
 
         await host.StopAsync(Token);
     }
 
-    private static IHost BuildServer(string connectionString)
+    private async Task<IHost> BuildServerAsync(string connectionString)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {
             DisableDefaults = true,
             EnvironmentName = Environments.Development,
         });
+        await broker.RegisterAsync(builder.Services, Token);
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.AddMcpServer().WithDurableTasks(options =>
         {

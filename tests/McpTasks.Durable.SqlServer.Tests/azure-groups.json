@@ -1,12 +1,13 @@
 {
-  "note": "Test classes of this project (Conformance classes excluded: the conformance suite runs in the fast tier, in another process, because its fixture and ExternalClassGate each have their own semaphore) for the Azure SQL Database CI run: one group per job, each job with its own empty database in MCPTASKS_SQLSERVER_CONNECTION, run with --filter-not-trait \"Server=Own\". At most 4 groups (cost guard). Durations are ESTIMATES in seconds (g1 125, g2 123, g3 128, g4 123 of about 500 s for the non-Own classes, counted from the tests and what each class does) to be refined from the first Azure run's timings. ownServer: classes whose tests all need their own server; they never run in Azure. Rules are checked by AzureGroupsTests.",
+  "note": "Test classes of this project (Conformance classes excluded: the conformance suite runs in the fast tier, in another process, because its fixture and ExternalClassGate each have their own semaphore) for the Azure SQL Database CI run: one group per job, each job with its own empty database in MCPTASKS_SQLSERVER_CONNECTION, run with --filter-not-trait \"Server=Own\". At most 4 groups (cost guard). Durations are ESTIMATES in seconds (g1 225, g2 123, g3 143, g4 131 of about 623 s for the non-Own classes, counted from the tests and what each class does) to be refined from the first Azure run's timings. ownServer: classes whose tests all need their own server; they never run in Azure. Rules are checked by AzureGroupsTests.",
   "groups": [
     {
       "name": "g1",
       "classes": [
         "McpTasks.Durable.SqlServer.Tests.ControlPlane.LongCleanerRunTests",
         "McpTasks.Durable.SqlServer.Tests.Provider.CancellationTests",
-        "McpTasks.Durable.SqlServer.Tests.Schema.SchemaTests"
+        "McpTasks.Durable.SqlServer.Tests.Schema.SchemaTests",
+        "McpTasks.Durable.SqlServer.Tests.ControlPlane.BrokerModeTests"
       ]
     },
     {
@@ -26,6 +27,7 @@
         "McpTasks.Durable.SqlServer.Tests.Provider.ConnectionTests",
         "McpTasks.Durable.SqlServer.Tests.ControlPlane.LeaderTests",
         "McpTasks.Durable.SqlServer.Tests.Provider.ControlStatementTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.LeaderReadTests",
         "McpTasks.Durable.SqlServer.Tests.Provider.ClaimTests",
         "McpTasks.Durable.SqlServer.Tests.Schema.RoleTests"
       ]
@@ -35,6 +37,7 @@
       "classes": [
         "McpTasks.Durable.SqlServer.Tests.Provider.KnownLimitTests",
         "McpTasks.Durable.SqlServer.Tests.Provider.ReaperTests",
+        "McpTasks.Durable.SqlServer.Tests.Provider.TimeOrderTests",
         "McpTasks.Durable.SqlServer.Tests.Provider.CollationTests",
         "McpTasks.Durable.SqlServer.Tests.Schema.GuardrailTests",
         "McpTasks.Durable.SqlServer.Tests.ControlPlane.InstanceLoopTests",

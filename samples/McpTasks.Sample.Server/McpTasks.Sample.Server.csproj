@@ -13,6 +13,8 @@
     <!-- The providers bring the core package, the MCP SDK and their database drivers. -->
     <ProjectReference Include="..\..\src\McpTasks.Durable.PostgreSql\McpTasks.Durable.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\McpTasks.Durable.SqlServer\McpTasks.Durable.SqlServer.csproj" />
+    <!-- REF-040: the optional Service Bus broker. -->
+    <ProjectReference Include="..\..\src\McpTasks.Durable.AzureServiceBus\McpTasks.Durable.AzureServiceBus.csproj" />
     <!-- REF-026: optional protection of the key ring with Azure Key Vault. -->
     <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" />
     <PackageReference Include="Azure.Identity" />

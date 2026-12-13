@@ -22,6 +22,7 @@ of running it, one gives the claimed tool a token the library can cancel (DD-9).
 ## 2.2 In scope
 
 - Durable task state in PostgreSQL or SQL Server, shared by all instances, with owner scoping and TTL.
+- An optional signal broker that replaces polling between instances (DD-14).
 - Accept now, run when there is capacity: a database queue that instances claim from, with
   admission that refuses work it cannot start in time.
 - Crash detection within a bounded time: a lost instance's running tasks fail with a recorded

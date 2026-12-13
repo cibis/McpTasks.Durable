@@ -1,6 +1,6 @@
 # 11 Packaging and deployment
 
-Four NuGet packages in 1.0.0-preview.1 (the fifth, the template, follows in a later preview) and two tested reference deployments. **Anything that affects correctness lives
+Five NuGet packages in 1.0.0-preview.2 (the template follows in a later preview) and two tested reference deployments. **Anything that affects correctness lives
 in the library and cannot be switched off; anything that depends on the environment lives in
 reference material that users copy and adapt.**
 
@@ -11,8 +11,9 @@ reference material that users copy and adapt.**
 | `McpTasks.Durable` | nuget.org | Store, pipeline, admission, queue and claim, lifecycle loops, health checks, telemetry. No database driver. |
 | `McpTasks.Durable.PostgreSql` | nuget.org | PostgreSQL dialect, schema scripts, migration bundle; depends on Npgsql. `o.UsePostgreSql(…)`. |
 | `McpTasks.Durable.SqlServer` | nuget.org | SQL Server dialect, schema scripts, migration bundle; depends on Microsoft.Data.SqlClient. `o.UseSqlServer(…)`. |
+| `McpTasks.Durable.AzureServiceBus` | nuget.org | Signal broker on Azure Service Bus (DD-14); depends on Azure.Messaging.ServiceBus. `services.AddMcpTasksAzureServiceBus(…)`. The broker interface itself is in the core. |
 | `McpTasks.Conformance` | nuget.org | xUnit suite with Testcontainers for any `IMcpTaskStore`; cross-instance tests; fixtures for both databases. |
-| `McpTasks.Templates` | nuget.org | `dotnet new mcp-tasks-server`. Not in 1.0.0-preview.1 (template content not written, REF-001). |
+| `McpTasks.Templates` | nuget.org | `dotnet new mcp-tasks-server`. Not in 1.0.0-preview.2 (template content not written, REF-001). |
 | Sample server, Compose | GitHub | Copy and adapt; Compose has a PostgreSQL and a SQL Server profile; chaos and load tests run against both locally. The GitHub Actions workflows `pr` and `azure` (tiers fast and full) have run; the release workflow has not published yet. |
 | Cloud and host notes | GitHub docs only | Azure Container Apps, systemd, Windows Service. Azure is the only cloud in the plans. Container Apps with Azure SQL and a Key Vault wrapped key ring is exercised by the Azure scripts (`deploy/azure/`), run by hand and by the GitHub `azure` workflow (tiers fast and full). Kubernetes is not supported (DD-11). |
 
@@ -27,6 +28,7 @@ not supported** (app-pool recycles are unscheduled restarts, DD-1); run Kestrel 
 | Extension point | What it allows |
 |---|---|
 | Options | Provider and connection string; the timers and limits in §10 (all bind from configuration, e.g. `Tasks__LeaseSeconds`). |
+| Signal broker | Register one `IMcpTaskSignalBroker` (for example `AddMcpTasksAzureServiceBus`) to switch from polling between instances to broker mode (DD-14). Optional with both providers. |
 | Owner resolution | Replace the default issuer-plus-subject rule, e.g. to scope tasks by tenant. The default refuses a request without issuer or subject (HST-038). |
 | Terminal-task callback | User code after a move commits, for audit, billing or export. Best effort; cannot change the outcome. |
 | Instance labels | Replica, host, region on the instance row and telemetry. |

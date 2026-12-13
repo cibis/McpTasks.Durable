@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests of the Service Bus signal broker: SBR-* and the broker contract HST-045. Azure only: needs
+       MCPTASKS_SERVICEBUS_NAMESPACE (fully qualified) with the queues of SBR-008 and the az login identity
+       (DefaultAzureCredential) with Data Sender and Data Receiver. Without it every test is skipped.
+       Every class carries Category=Azure. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\McpTasks.Durable.AzureServiceBus\McpTasks.Durable.AzureServiceBus.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Azure.Identity" />
+    <!-- The tests' own client: looks at the messages on the queues (SBR-002, SBR-004, SBR-006). -->
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,8 @@
+# Compose override used by the Inspector end-to-end tests (added by lib.ps1 to every docker compose call).
+# app1, the instance client 1 talks to, gets only 3 running slots. The failure scenarios need a task that runs on
+# another instance: an instance that is woken by its own enqueue claims its tasks first, so without this limit every
+# task of client 1 stays on app1 while it has free slots. With 3 slots, the fourth task waits for another instance.
+services:
+  app1:
+    environment:
+      Tasks__MaxConcurrentTasks: "3"

@@ -4,7 +4,8 @@ namespace McpTasks.Durable.SqlServer.Dialect;
 
 /// <summary>The text of the thirteen statements.</summary>
 /// <remarks>
-/// STO-030, SQL-002. Times come from <c>SYSUTCDATETIME()</c> only (STO-016). Filtered-index
+/// STO-030, SQL-002, SQL-017. Times come from <c>SYSUTCDATETIME()</c> only (STO-016); a task's
+/// stored times stay in order (SQL-017). Filtered-index
 /// predicates are literals. Index hints keep a statement from locking rows it does not touch.
 /// </remarks>
 internal static class SqlServerStatements
@@ -39,19 +40,24 @@ internal static class SqlServerStatements
     /// <c>TOP (1)</c> makes it seek each name, whatever number the plan was compiled for. Both sides
     /// of the name comparison end in <c>.</c>, because <c>=</c> ignores trailing spaces (SQL-015).
     /// </para>
+    /// <para>
+    /// <c>claimed_at</c> is never before <c>queued_at</c> (SQL-017): the clock is read before the
+    /// update, and can step back.
+    /// </para>
     /// </remarks>
     public static readonly string Claim =
         $"""
         SET NOCOUNT ON;
         SET XACT_ABORT ON;
         BEGIN TRANSACTION;
-        DECLARE @active bit = 0;
+        DECLARE @active bit = 0, @now datetime2(6);
         SELECT @active = 1
         FROM mcptasks.instances WITH (REPEATABLEREAD, ROWLOCK, FORCESEEK)
         WHERE instance_id = @instance_id AND state = N'active';
         SELECT @active;
         IF @active = 1
         BEGIN
+            SET @now = SYSUTCDATETIME();
             WITH next AS (
                 SELECT TOP (@max_tasks)
                        t.task_id, t.status, t.instance_id, t.claimed_at, t.status_message, t.tool_name,
@@ -64,7 +70,7 @@ internal static class SqlServerStatements
                 WHERE q.status = N'queued' AND t.status = N'queued'
                 ORDER BY q.queued_at)
             UPDATE next
-            SET status = N'working', instance_id = @instance_id, claimed_at = SYSUTCDATETIME(),
+            SET status = N'working', instance_id = @instance_id, claimed_at = {Latest("@now", "queued_at")},
                 status_message = NULL
             OUTPUT inserted.task_id, inserted.request, inserted.tool_name, inserted.tool_version,
                    {ElapsedMicroseconds("inserted.queued_at", "inserted.claimed_at")}
@@ -286,18 +292,25 @@ internal static class SqlServerStatements
     // cascade seek the requests of the moved tasks; a hash join scans, and so locks, all of them.
     private const string SeekCascade = "OPTION (LOOP JOIN)";
 
-    // queued_ms and run_ms of a move. Static properties: the statements above are initialized
-    // before any field declared here would be.
-    private static string QueuedMilliseconds =>
-        $"{ElapsedMicroseconds("deleted.queued_at", "COALESCE(deleted.claimed_at, @now)")} / 1000";
+    // ended_at of a move (SQL-017): the latest of @now, queued_at and claimed_at. @now is read
+    // before the delete, which may wait for the claim of this row, or see a claim that committed
+    // after @now was read; the clock can also step back. A NULL claimed_at is ignored. Static
+    // properties: the statements above are initialized before any field declared here would be.
+    private static string EndedAt => Latest(Latest("@now", "deleted.queued_at"), "deleted.claimed_at");
 
-    private static string RunMilliseconds => $"{ElapsedMicroseconds("deleted.claimed_at", "@now")} / 1000";
+    // queued_ms and run_ms of a move, from the stored times.
+    private static string QueuedMilliseconds =>
+        $"{ElapsedMicroseconds("deleted.queued_at", $"COALESCE(deleted.claimed_at, {EndedAt})")} / 1000";
+
+    private static string RunMilliseconds => $"{ElapsedMicroseconds("deleted.claimed_at", EndedAt)} / 1000";
 
     // What result_expires_at is after every move but the TTL one.
     private const string ExpiresAt = "deleted.expires_at";
 
-    // @now is read before the delete, which may wait for the claim of this row: hence the clamp
-    // of both durations at 0.
+    // The later of two times; the first when the second is NULL. SQL Server 2019 has no GREATEST.
+    private static string Latest(string time, string other) =>
+        $"CASE WHEN {other} > {time} THEN {other} ELSE {time} END";
+
     private static string MoveStatement(string ownerFilter) =>
         $"""
         SET NOCOUNT ON;
@@ -324,7 +337,7 @@ internal static class SqlServerStatements
             "CAST(NULL AS varbinary(max))",
             resultExpiresAt)}
         OUTPUT deleted.task_id, {reason}, deleted.owner_issuer, deleted.owner_subject, deleted.tool_name,
-               {QueuedMilliseconds}, {RunMilliseconds}, @now
+               {QueuedMilliseconds}, {RunMilliseconds}, {EndedAt}, deleted.instance_id
         FROM mcptasks.active_tasks AS t WITH (INDEX({index}), ROWLOCK, READPAST, READCOMMITTEDLOCK)
         """;
 
@@ -339,7 +352,7 @@ internal static class SqlServerStatements
         OUTPUT deleted.task_id, deleted.owner_issuer, deleted.owner_subject, deleted.instance_id,
                deleted.tool_name, {status}, {reason}, {message}, deleted.created_at,
                {QueuedMilliseconds}, {RunMilliseconds},
-               @now, {result}, {resultExpiresAt}, {After("@now", "@keep")}
+               {EndedAt}, {result}, {resultExpiresAt}, {After("@now", "@keep")}
         INTO mcptasks.finished_tasks
             (task_id, owner_issuer, owner_subject, instance_id, tool_name, status, terminal_reason,
              status_message, created_at, queued_ms, run_ms, ended_at, result, result_expires_at, delete_after)

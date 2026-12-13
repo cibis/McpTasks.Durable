@@ -5,14 +5,17 @@ using McpTasks.AuthenticatedSample.Tests.Infrastructure;
 namespace McpTasks.AuthenticatedSample.Tests;
 
 /// <summary>Owner = (iss, sub) of the verified token (REF-021 to REF-023).</summary>
-[Trait("Category", "AuthSample")]
-public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
+public abstract class OwnerIsolationTestsBase(SampleTarget target) : IDisposable
 {
     private static readonly string[] ActiveStatuses = ["queued", "working"];
 
-    private readonly McpHttp _client = new(host.BaseUri);
+    private readonly McpHttp _client = new(target.BaseUri);
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _client.Dispose();
+        GC.SuppressFinalize(this);
+    }
 
     private static string NewUser(string prefix) => $"{prefix}-{Guid.NewGuid():N}";
 
@@ -22,8 +25,8 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     {
         var a = NewUser("a");
         var b = NewUser("b");
-        var tokenA = host.Issuer.For(a);
-        var tokenB = host.Issuer.For(b);
+        var tokenA = target.Issuer.For(a);
+        var tokenB = target.Issuer.For(b);
         var created = await _client.SleepAsync(60, tokenA, new Dictionary<string, string> { ["X-Sample-Owner"] = b });
         var id = created.TaskId!;
 
@@ -55,7 +58,7 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     public async Task OwnerHeader_WithInvalidToken_Is401()
     {
         var reply = await _client.SleepAsync(
-            1, host.Issuer.Variant("unknown-key", "x"), new Dictionary<string, string> { ["X-Sample-Owner"] = "alice" });
+            1, target.Issuer.Variant("unknown-key", "x"), new Dictionary<string, string> { ["X-Sample-Owner"] = "alice" });
 
         Assert.Equal(401, reply.Status);
     }
@@ -64,8 +67,8 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-022")]
     public async Task Get_OtherUsersTask_GivesSameNotFoundAsUnknownId()
     {
-        var tokenA = host.Issuer.For(NewUser("a"));
-        var tokenB = host.Issuer.For(NewUser("b"));
+        var tokenA = target.Issuer.For(NewUser("a"));
+        var tokenB = target.Issuer.For(NewUser("b"));
         var id = (await _client.SleepAsync(60, tokenA)).TaskId!;
 
         try
@@ -90,8 +93,8 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-022")]
     public async Task Update_OtherUsersTask_GivesSameNotFoundAsUnknownId()
     {
-        var tokenA = host.Issuer.For(NewUser("a"));
-        var tokenB = host.Issuer.For(NewUser("b"));
+        var tokenA = target.Issuer.For(NewUser("a"));
+        var tokenB = target.Issuer.For(NewUser("b"));
         var id = (await _client.SleepAsync(60, tokenA)).TaskId!;
 
         try
@@ -115,8 +118,8 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-022")]
     public async Task Cancel_ByOtherUser_IsNotFoundAndTaskKeepsRunning()
     {
-        var tokenA = host.Issuer.For(NewUser("a"));
-        var tokenB = host.Issuer.For(NewUser("b"));
+        var tokenA = target.Issuer.For(NewUser("a"));
+        var tokenB = target.Issuer.For(NewUser("b"));
         var id = (await _client.SleepAsync(60, tokenA)).TaskId!;
 
         try
@@ -140,7 +143,7 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-022")]
     public async Task Cancel_ByOwner_EndsTaskCancelled()
     {
-        var tokenA = host.Issuer.For(NewUser("a"));
+        var tokenA = target.Issuer.For(NewUser("a"));
         var id = (await _client.SleepAsync(60, tokenA)).TaskId!;
 
         var ack = await _client.CancelAsync(id, tokenA);
@@ -156,8 +159,8 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     public async Task SameUser_TwoDifferentTokens_SeeTheSameTasks()
     {
         var user = NewUser("same");
-        var token1 = host.Issuer.For(user);
-        var token2 = host.Issuer.For(user);
+        var token1 = target.Issuer.For(user);
+        var token2 = target.Issuer.For(user);
         Assert.NotEqual(token1, token2);
         var id1 = (await _client.SleepAsync(60, token1)).TaskId!;
         var id2 = (await _client.SleepAsync(60, token2)).TaskId!;
@@ -180,7 +183,7 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
     public async Task Whoami_AsTask_ReportsIssuerAndSubjectOnly()
     {
         var sub = NewUser("who");
-        var token = host.Issuer.For(sub, new Dictionary<string, string> { ["scp"] = "read", ["email"] = "who@example.com" });
+        var token = target.Issuer.For(sub, new Dictionary<string, string> { ["scp"] = "read", ["email"] = "who@example.com" });
         var created = await _client.CallToolAsync("whoami", new JsonObject(), token);
 
         var done = await _client.WaitForStatusAsync(created.TaskId!, token, "completed", "failed");
@@ -189,7 +192,7 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
         using var document = JsonDocument.Parse(done.ResultText!);
         var root = document.RootElement;
         Assert.Equal(["claimTypes", "iss", "sub"], root.EnumerateObject().Select(p => p.Name).Order().ToArray());
-        Assert.Equal(host.Issuer.Authority, root.GetProperty("iss").GetString());
+        Assert.Equal(target.Issuer.Authority, root.GetProperty("iss").GetString());
         Assert.Equal(sub, root.GetProperty("sub").GetString());
         Assert.Equal(["iss", "sub"], root.GetProperty("claimTypes").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
@@ -208,3 +211,7 @@ public sealed class OwnerIsolationTests(AuthSampleHost host) : IDisposable
             },
             token);
 }
+
+/// <summary>The checks above against the child process of polling mode.</summary>
+[Trait("Category", "AuthSample")]
+public sealed class OwnerIsolationTests(AuthSampleHost host) : OwnerIsolationTestsBase(host.Target);

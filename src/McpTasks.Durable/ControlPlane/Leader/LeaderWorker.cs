@@ -1,4 +1,5 @@
 using System.Data.Common;
+using McpTasks.Durable.ControlPlane.Contracts;
 using McpTasks.Durable.ControlPlane.Heartbeat;
 using McpTasks.Durable.Execution.Contracts;
 using McpTasks.Durable.Hosting.Contracts;
@@ -14,9 +15,10 @@ namespace McpTasks.Durable.ControlPlane.Leader;
 /// The leader duties, on their own thread: each tick the leader check and, on the leader, the reaper;
 /// the cleaner one batch at a time, so a long cleaner run does not hold the reaper back, and after
 /// each run the count of the cleaner backlog. It opens a leader connection for each step and gives it
-/// back, as that plane may hold only one.
+/// back, as that plane may hold only one. In broker mode the scheduled leader
+/// (<c>LeaderWorker.Scheduled.cs</c>) replaces the cycle.
 /// </summary>
-/// <remarks>CTL-001, CTL-030, CTL-031, CTL-032, CTL-033, CTL-034, CTL-035, CTL-036, CTL-037, CTL-038, CTL-039, CTL-047, CTL-048, CTL-049</remarks>
+/// <remarks>CTL-001, CTL-030, CTL-031, CTL-032, CTL-033, CTL-034, CTL-035, CTL-036, CTL-037, CTL-038, CTL-039, CTL-047, CTL-048, CTL-049, CTL-057, CTL-059…066</remarks>
 internal sealed partial class LeaderWorker : IDisposable
 {
     private const int ReaperBatchSize = 500;
@@ -26,6 +28,7 @@ internal sealed partial class LeaderWorker : IDisposable
     private readonly IControlStatements _statements;
     private readonly InstanceState _state;
     private readonly ITerminalNotifier _notifier;
+    private readonly ISignalPublisher _signals;
     private readonly IMcpTasksMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly DurableTasksOptions _options;
@@ -43,15 +46,19 @@ internal sealed partial class LeaderWorker : IDisposable
         IControlStatements statements,
         InstanceState state,
         ITerminalNotifier notifier,
+        ISignalPublisher signals,
         IMcpTasksMetrics metrics,
         TimeProvider timeProvider,
         IOptions<DurableTasksOptions> options,
-        ILogger<LeaderWorker> logger)
+        ILogger<LeaderWorker> logger,
+        IMcpTaskSignalBroker? broker = null)
     {
+        _broker = broker;
         _storage = storage;
         _statements = statements;
         _state = state;
         _notifier = notifier;
+        _signals = signals;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _options = options.Value;
@@ -60,7 +67,8 @@ internal sealed partial class LeaderWorker : IDisposable
         metrics.ObserveCleanerBacklog(ReadBacklog);
     }
 
-    public void Start() => _thread.Start(Run);
+    // In broker mode the scheduled leader runs; otherwise the cycle (CTL-030, CTL-059).
+    public void Start() => _thread.Start(_broker is not null ? RunScheduled : Run);
 
     /// <summary>
     /// Stops the thread. A round trip under way may not be interrupted (STO-049): the task waits for
@@ -192,11 +200,12 @@ internal sealed partial class LeaderWorker : IDisposable
     }
 
     // The four steps in order. The conditions are checked again before every statement (CTL-031).
-    private async Task ReapAsync(DbConnection connection, Guid instanceId, CancellationToken cancellationToken)
+    // False when they stopped the pass before its end.
+    private async Task<bool> ReapAsync(DbConnection connection, Guid instanceId, CancellationToken cancellationToken)
     {
         if (!MayReap(instanceId))
         {
-            return;
+            return false;
         }
 
         var dead = await _storage.Dialect
@@ -208,16 +217,14 @@ internal sealed partial class LeaderWorker : IDisposable
             LogReaped(dead);
         }
 
-        var request = new ReaperMoveRequest(
-            ReaperBatchSize, _options.TaskTtl, _options.FinishedRetention ?? _options.TaskTtl);
-
         // A full batch means more may be due.
+        var request = ReaperRequest();
         SweepResult swept;
         do
         {
             if (!MayReap(instanceId))
             {
-                return;
+                return false;
             }
 
             swept = await _storage.Dialect
@@ -227,15 +234,35 @@ internal sealed partial class LeaderWorker : IDisposable
             CountFailedTasks(TaskTerminalReason.Fenced, swept.Fenced);
             CountFailedTasks(TaskTerminalReason.Drained, swept.Drained);
             HandOver(swept.Tasks, instanceId);
+            await NotifyEndedAsync(swept.Tasks, cancellationToken).ConfigureAwait(false);
         }
         while (swept.Total >= ReaperBatchSize);
 
+        if (!await ExpireAsync(connection, instanceId, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        if (!MayReap(instanceId))
+        {
+            return false;
+        }
+
+        await _storage.Dialect.DeleteDeadInstancesAsync(connection, cancellationToken).ConfigureAwait(false);
+        _state.MarkDatabaseReachable();
+        return true;
+    }
+
+    // Reaper step 3 in batches (CTL-034, CTL-038). False when CTL-031 stopped it before its end.
+    private async Task<bool> ExpireAsync(DbConnection connection, Guid instanceId, CancellationToken cancellationToken)
+    {
+        var request = ReaperRequest();
         IReadOnlyList<ReapedTask> expired;
         do
         {
             if (!MayReap(instanceId))
             {
-                return;
+                return false;
             }
 
             expired = await _storage.Dialect
@@ -243,17 +270,62 @@ internal sealed partial class LeaderWorker : IDisposable
                 .ConfigureAwait(false);
             CountFailedTasks(TaskTerminalReason.Ttl, expired.Count);
             HandOver(expired, instanceId);
+            await NotifyEndedAsync(expired, cancellationToken).ConfigureAwait(false);
         }
         while (expired.Count >= ReaperBatchSize);
 
-        if (!MayReap(instanceId))
+        return true;
+    }
+
+    private ReaperMoveRequest ReaperRequest() =>
+        new(ReaperBatchSize, _options.TaskTtl, _options.FinishedRetention ?? _options.TaskTtl);
+
+    // With a broker, tells the owners of the moved tasks; a failed send is logged only (CTL-057).
+    private async Task NotifyEndedAsync(IReadOnlyList<ReapedTask> tasks, CancellationToken cancellationToken)
+    {
+        if (!_signals.IsEnabled)
         {
             return;
         }
 
-        await _storage.Dialect.DeleteDeadInstancesAsync(connection, cancellationToken).ConfigureAwait(false);
-        _state.MarkDatabaseReachable();
+        var sends = new List<Task<bool>>();
+        foreach (var task in tasks)
+        {
+            if (task.InstanceId is { } owner)
+            {
+                sends.Add(Send(owner, task.TaskId));
+            }
+        }
+
+        var failed = (await Task.WhenAll(sends).ConfigureAwait(false)).Count(sent => !sent);
+        if (failed > 0)
+        {
+            LogNotifyFailed(failed);
+        }
+
+        async Task<bool> Send(Guid owner, Guid taskId)
+        {
+            try
+            {
+                await _signals
+                    .NotifyAsync(owner, new McpTaskSignal(McpTaskSignalKind.Ended, taskId), cancellationToken)
+                    .ConfigureAwait(false);
+                return true;
+            }
+#pragma warning disable CA1031 // The move has committed; the owner's next poll after a broker outage finds it.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    LogSendFailed(exception, taskId);
+                }
+
+                return false;
+            }
+        }
     }
+
 
     // Counts each task a committed reaper batch moved (CTL-038, CTL-047).
     private void CountFailedTasks(TaskTerminalReason reason, int tasks)
@@ -359,6 +431,15 @@ internal sealed partial class LeaderWorker : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The cleaner backlog could not be counted.")]
     private partial void LogCountFailed(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "The owner of task {TaskId} could not be told that the task ended.")]
+    private partial void LogSendFailed(Exception exception, Guid taskId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The owners of {Count} tasks moved by the reaper could not be told.")]
+    private partial void LogNotifyFailed(int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Queued work for tool {ToolName} could not be announced again.")]
+    private partial void LogAnnounceFailed(Exception exception, string toolName);
 
     // The count and the registration that made it.
     private sealed record Backlog(Guid InstanceId, long Count);

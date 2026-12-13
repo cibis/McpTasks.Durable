@@ -11,6 +11,9 @@ dotnet add package McpTasks.Durable --prerelease
 dotnet add package McpTasks.Durable.PostgreSql --prerelease   # or McpTasks.Durable.SqlServer
 ```
 
+The broker is a separate package: `McpTasks.Durable.AzureServiceBus` (optional with PostgreSQL and
+SQL Server: `signal-broker.md`).
+
 ## A tool
 
 A durable task is an ordinary MCP tool. The library stores the call in your database, and any server

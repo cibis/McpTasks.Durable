@@ -10,7 +10,7 @@ namespace McpTasks.Durable.ControlPlane.Heartbeat;
 /// <summary>
 /// The instance's registration and fence. Changes are serialised; reads take no lock.
 /// </summary>
-/// <remarks>CTL-010, CTL-012, CTL-013, CTL-014, CTL-015, CTL-016, CTL-017, CTL-030, CTL-042</remarks>
+/// <remarks>CTL-010, CTL-012, CTL-013, CTL-014, CTL-015, CTL-016, CTL-017, CTL-030, CTL-042, CTL-055, CTL-070</remarks>
 internal sealed partial class InstanceState : IInstanceState, IDisposable
 {
     private const long Never = long.MinValue;
@@ -29,6 +29,11 @@ internal sealed partial class InstanceState : IInstanceState, IDisposable
     private bool _retiring;
     private long _heartbeatThreadLastTick = Never;
     private long _databaseLastReachable = Never;
+    private long _brokerUnreachableSince = Never;
+
+    // Broker mode: the registration the coordinator last subscribed for, boxed so reads are atomic (CTL-070).
+    private volatile bool _subscriptionRequired;
+    private volatile object? _subscribedFor;
 
     public InstanceState(
         ICancellationRegistry registry,
@@ -58,7 +63,43 @@ internal sealed partial class InstanceState : IInstanceState, IDisposable
 
     public long? HeartbeatThreadLastTick => Read(ref _heartbeatThreadLastTick);
 
-    public long? DatabaseLastReachable => Read(ref _databaseLastReachable);
+    // While the broker is unreachable it reports no later time than the start of the outage, which
+    // makes the instance not ready (CTL-055). In broker mode it reports nothing until the coordinator
+    // has subscribed for the current registration (CTL-070).
+    public long? DatabaseLastReachable
+    {
+        get
+        {
+            if (_subscriptionRequired && !(_subscribedFor is Guid subscribed && subscribed == InstanceId))
+            {
+                return null;
+            }
+
+            return Read(ref _brokerUnreachableSince) is { } since && Read(ref _databaseLastReachable) is { } reachable
+                ? Math.Min(since, reachable)
+                : Read(ref _databaseLastReachable);
+        }
+    }
+
+    /// <summary>
+    /// Broker mode: the instance is not ready until <see cref="MarkSubscribed"/> names its current
+    /// registration. Called once, before the threads start.
+    /// </summary>
+    /// <remarks>CTL-070</remarks>
+    public void RequireSubscription() => _subscriptionRequired = true;
+
+    /// <summary>The broker coordinator has subscribed for <paramref name="instanceId"/>.</summary>
+    /// <remarks>CTL-070</remarks>
+    public void MarkSubscribed(Guid instanceId) => _subscribedFor = instanceId;
+
+    /// <summary>Whether the broker is reported unreachable (CTL-055).</summary>
+    public bool IsBrokerUnreachable => Read(ref _brokerUnreachableSince) is not null;
+
+    /// <summary>
+    /// Reports the broker unreachable since <paramref name="since"/>, or reachable again when null.
+    /// </summary>
+    /// <remarks>CTL-055</remarks>
+    public void SetBrokerUnreachable(long? since) => Interlocked.Exchange(ref _brokerUnreachableSince, since ?? Never);
 
     public long? SelfFenceDeadline => _current.SelfFenceDeadline;
 

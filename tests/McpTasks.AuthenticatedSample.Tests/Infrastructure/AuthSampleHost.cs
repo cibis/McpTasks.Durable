@@ -29,9 +29,22 @@ public sealed class AuthSampleHost : IAsyncLifetime
 
     public static string ResourceUrl(int port) => $"http://127.0.0.1:{port}/mcp";
 
+    /// <summary>
+    /// True when MCPTASKS_SERVICEBUS_NAMESPACE is set: the run is the Azure variant, only the broker-mode tests
+    /// (Broker=Real) run, against one external Azure SQL database; no container and no child-process server start.
+    /// </summary>
+    public static bool AzureMode => Infrastructure.BrokerCluster.IsReal;
+
+    /// <summary>The server that most classes talk to: the child process of polling mode.</summary>
+    public SampleTarget Target => new(BaseUri, Issuer, () => _server?.Tail() ?? string.Empty);
+
     public async ValueTask InitializeAsync()
     {
         await Issuer.StartAsync();
+        if (AzureMode)
+        {
+            return;
+        }
 
         _container = new PostgreSqlBuilder("postgres:17")
             .WithName($"mcptasks-authsample-{Guid.NewGuid():N}")
@@ -102,24 +115,10 @@ public sealed class AuthSampleHost : IAsyncLifetime
     /// <summary>Starts a serving process and waits until it is ready; the caller disposes it.</summary>
     public async Task<(SampleProcess Process, Uri BaseUri)> StartServingAsync(Action<Dictionary<string, string?>>? change = null)
     {
-        // A database of its own: this process is killed on disposal without releasing its lease, so in the shared
-        // database it would stay a registered instance for 90 s (CTL-011), could claim the shared server's tasks
-        // and, as the lowest instance_id, block the reaper (CTL-030), failing them as lost (CTL-033, CTL-037).
-        var database = "authsample_" + Guid.NewGuid().ToString("N")[..12];
-        var exec = await _container.ExecAsync(["psql", "-U", "postgres", "-c", $"CREATE DATABASE {database}"]);
-        Assert.True(exec.ExitCode == 0, exec.Stderr);
-        var host = _container.Hostname;
-        var mapped = _container.GetMappedPublicPort(5432);
-        using (var migrate = SampleProcess.Start(
-            Environment($"Host={host};Port={mapped};Database={database};Username=postgres;Password=postgres;Pooling=false"), "migrate"))
-        {
-            var code = await migrate.WaitForExitCodeAsync(TimeSpan.FromMinutes(2));
-            Assert.True(code == 0, $"migrate exit code {code}:\n{migrate.Output}");
-        }
-
+        var connection = await NewDatabaseAsync();
         var port = SampleProcess.FreePort();
         var env = ServingEnvironment(port);
-        env["ConnectionStrings__Tasks"] = $"Host={host};Port={mapped};Database={database};Username=mcptasks_app;Password={AppPassword}";
+        env["ConnectionStrings__Tasks"] = connection;
         change?.Invoke(env);
         var process = SampleProcess.Start(env);
         var uri = new Uri($"http://127.0.0.1:{port}");
@@ -134,6 +133,29 @@ public sealed class AuthSampleHost : IAsyncLifetime
         }
 
         return (process, uri);
+    }
+
+    /// <summary>
+    /// A migrated database of its own in the container, returned as the application's connection string. A process
+    /// killed on disposal without releasing its lease would, in the shared database, stay a registered instance for
+    /// 90 s (CTL-011), could claim the shared server's tasks and, as the lowest instance_id, block the reaper
+    /// (CTL-030), failing them as lost (CTL-033, CTL-037).
+    /// </summary>
+    public async Task<string> NewDatabaseAsync()
+    {
+        var database = "authsample_" + Guid.NewGuid().ToString("N")[..12];
+        var exec = await _container.ExecAsync(["psql", "-U", "postgres", "-c", $"CREATE DATABASE {database}"]);
+        Assert.True(exec.ExitCode == 0, exec.Stderr);
+        var host = _container.Hostname;
+        var mapped = _container.GetMappedPublicPort(5432);
+        using (var migrate = SampleProcess.Start(
+            Environment($"Host={host};Port={mapped};Database={database};Username=postgres;Password=postgres;Pooling=false"), "migrate"))
+        {
+            var code = await migrate.WaitForExitCodeAsync(TimeSpan.FromMinutes(2));
+            Assert.True(code == 0, $"migrate exit code {code}:\n{migrate.Output}");
+        }
+
+        return $"Host={host};Port={mapped};Database={database};Username=mcptasks_app;Password={AppPassword}";
     }
 
     public static async Task WaitReadyAsync(SampleProcess process, Uri baseUri)

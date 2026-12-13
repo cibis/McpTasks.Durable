@@ -19,7 +19,7 @@ using ModelContextProtocol.Server;
 namespace McpTasks.Durable.Protocol.Admission;
 
 /// <summary>Turns a client's <c>tools/call</c> into a queued task, or refuses it.</summary>
-/// <remarks>PRO-001, PRO-003, PRO-005, PRO-007, PRO-008, PRO-012, PRO-013, PRO-019</remarks>
+/// <remarks>PRO-001, PRO-003, PRO-005, PRO-007, PRO-008, PRO-012, PRO-013, PRO-019, PRO-072, PRO-076</remarks>
 internal sealed class TaskAdmission(
     IServiceProvider services,
     ITaskToolCatalog catalog,
@@ -34,7 +34,8 @@ internal sealed class TaskAdmission(
     IOptions<DurableTasksOptions> options,
     IMcpTasksMetrics metrics,
     TimeProvider timeProvider,
-    ILogger<TaskAdmission> logger)
+    ILogger<TaskAdmission> logger,
+    ISignalPublisher? signals = null)
 {
     private const string QueuedStatusMessage = "Queued";
 
@@ -113,7 +114,22 @@ internal sealed class TaskAdmission(
             logger.StoredCallConnectionFailed(taskId, exception);
         }
 
-        var (createdAt, ttl) = await ReadBackAsync(taskId, owner, cancellationToken).ConfigureAwait(false);
+        // In memory, both modes: ends the instance loop's idle back-off (PRO-076, CTL-069).
+        signals?.TaskEnqueued();
+        if (signals is { IsEnabled: true } announcer)
+        {
+            Announce(announcer, taskId, toolName);
+        }
+
+        var (createdAt, ttl, expiresAt) = await ReadBackAsync(taskId, owner, cancellationToken).ConfigureAwait(false);
+
+        // Only with the expiry the database stored: a local time must not reach the leader's timers.
+        if (signals is { IsEnabled: true } publisher && expiresAt is { } storedExpiry)
+        {
+            TellLeader(
+                publisher,
+                new McpTaskSignal(McpTaskSignalKind.TaskQueued, taskId, ToolName: toolName, ExpiresAt: storedExpiry));
+        }
 
         return ResultOrAlternate<CallToolResult>.FromAlternate(
             new CreateTaskResult
@@ -130,16 +146,73 @@ internal sealed class TaskAdmission(
     }
 
     /// <summary>
+    /// Announces the queued task's tool through the broker without making the reply wait. A failure
+    /// or a send that does not end within <see cref="BrokerSignals.Timeout"/> is logged only: the
+    /// leader announces queued work again.
+    /// </summary>
+    /// <remarks>PRO-072</remarks>
+    private void Announce(ISignalPublisher publisher, Guid taskId, string toolName)
+    {
+        // The send outlives the request, so it must not inherit the request's ambient state.
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(() => AnnounceAsync(publisher, taskId, toolName));
+        }
+    }
+
+    private async Task AnnounceAsync(ISignalPublisher publisher, Guid taskId, string toolName)
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(BrokerSignals.Timeout, timeProvider);
+            await publisher.AnnounceWorkAsync(toolName, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            logger.WorkNotAnnounced(taskId, exception);
+        }
+    }
+
+    /// <summary>
+    /// Sends <c>TaskQueued</c> on the broker's leader channel without making the reply wait. A failure
+    /// or a send that does not end within <see cref="BrokerSignals.Timeout"/> is logged only: the
+    /// leader's safety scan finds the task.
+    /// </summary>
+    /// <remarks>PRO-076</remarks>
+    private void TellLeader(ISignalPublisher publisher, McpTaskSignal signal)
+    {
+        // The send outlives the request, so it must not inherit the request's ambient state.
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(() => TellLeaderAsync(publisher, signal));
+        }
+    }
+
+    private async Task TellLeaderAsync(ISignalPublisher publisher, McpTaskSignal signal)
+    {
+        try
+        {
+            using var deadline = new CancellationTokenSource(BrokerSignals.Timeout, timeProvider);
+            await publisher.SendToLeaderAsync(signal, deadline.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            logger.LeaderNotTold(signal.TaskId, exception);
+        }
+    }
+
+    /// <summary>
     /// The creation time and TTL of the task just stored, which the database sets, as read back. A read
     /// that fails, finds nothing or does not end in time does not fail the call: the task will run, and
     /// a client told otherwise would send it again. The reply then has this instance's time and the
     /// configured TTL. The time allowed is what a data read may take: <c>PoolWaitShedThreshold</c> for
     /// its connection plus <c>DataStatementTimeout</c> for its statement. All three cases are expected
-    /// under load, so they are logged at Debug only and without the exception.
+    /// under load, so they are logged at Debug only and without the exception. <c>ExpiresAt</c> is the
+    /// stored <c>expires_at</c> (database clock) when the task was read back still active, otherwise null.
     /// </summary>
     /// <exception cref="OperationCanceledException">The client's request was cancelled.</exception>
-    /// <remarks>PRO-001, PRO-019</remarks>
-    private async Task<(DateTimeOffset CreatedAt, TimeSpan Ttl)> ReadBackAsync(
+    /// <remarks>PRO-001, PRO-019, PRO-076</remarks>
+    private async Task<(DateTimeOffset CreatedAt, TimeSpan Ttl, DateTimeOffset? ExpiresAt)> ReadBackAsync(
         Guid taskId,
         McpTaskOwner owner,
         CancellationToken cancellationToken)
@@ -159,7 +232,7 @@ internal sealed class TaskAdmission(
                 .ConfigureAwait(false);
             if (task is not null)
             {
-                return (task.CreatedAt, task.Ttl);
+                return (task.CreatedAt, task.Ttl, (task as ActiveTaskSnapshot)?.Row.ExpiresAt);
             }
 
             logger.StoredTaskNotRead(taskId, null);
@@ -173,7 +246,7 @@ internal sealed class TaskAdmission(
             _ = EndReadAsync(reading, abandon);
         }
 
-        return (storedAt, settings.TaskTtl);
+        return (storedAt, settings.TaskTtl, null);
     }
 
     /// <summary>Cancels a read nobody waits for any more, and observes how it ends.</summary>

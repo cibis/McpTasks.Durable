@@ -8,7 +8,7 @@ registration, without changing the queue, the claim, the move or the lease model
 |---|---|
 | [DD-1](DD-1-rare-restarts.md) | Not engineered for numerous deployments per day |
 | [DD-2](DD-2-lost-work-fails.md) | Lost work fails; no automatic retry or resume |
-| [DD-3](DD-3-no-extension-points.md) | No extension points in v1 (no signal bus, no public cache) |
+| [DD-3](DD-3-no-extension-points.md) | No extension points in v1 (no public cache; signal broker added by DD-14) |
 | [DD-4](DD-4-one-role.md) | One role, one Deployment |
 | [DD-5](DD-5-in-process-execution.md) | In-process execution only |
 | [DD-6](DD-6-two-providers.md) | Two providers, PostgreSQL and SQL Server; no SQLite |
@@ -18,6 +18,8 @@ registration, without changing the queue, the claim, the move or the lease model
 | [DD-10](DD-10-migrate-command.md) | Schema is applied by a `migrate` command of the server |
 | [DD-11](DD-11-no-kubernetes.md) | No Kubernetes support and no shipped dashboards |
 | [DD-12](DD-12-optional-request-protection-and-owner-options.md) | Request protection is optional; owner options (default, by claim, shared) |
+| [DD-14](DD-14-signal-broker.md) | Optional signal broker replaces polling between instances |
+| [DD-15](DD-15-idle-load.md) | Idle load: scheduled leader, statistics on demand, polling back-off |
 
 New decisions: add `DD-<next number>-<slug>.md` with the same headings (Decision, Why, Cost/Consequences,
 Revisit when) and a row here. Decisions are repo-level files (unscoped session).

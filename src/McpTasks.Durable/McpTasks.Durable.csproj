@@ -24,6 +24,7 @@
     <InternalsVisibleTo Include="McpTasks.Durable.Tests" />
     <InternalsVisibleTo Include="McpTasks.Durable.PostgreSql.Tests" />
     <InternalsVisibleTo Include="McpTasks.Durable.SqlServer.Tests" />
+    <InternalsVisibleTo Include="McpTasks.Durable.AzureServiceBus.Tests" />
   </ItemGroup>
 
   <ItemGroup>

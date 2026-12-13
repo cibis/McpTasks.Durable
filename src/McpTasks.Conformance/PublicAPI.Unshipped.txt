@@ -126,6 +126,7 @@ virtual McpTasks.Conformance.DurableTasksFixture.UseRequestProtection.get -> boo
 virtual McpTasks.Conformance.DurableTasksFixture.DescribeStateAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
 override McpTasks.Conformance.SqlServerDurableTasksFixture.DescribeStateAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<string!>
 virtual McpTasks.Conformance.DurableTasksFixture.ConfigureOptions(McpTasks.Durable.Hosting.Contracts.DurableTasksOptions! options) -> void
+virtual McpTasks.Conformance.DurableTasksFixture.ConfigureServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, McpTasks.Conformance.ConformanceInstance! instance) -> void
 virtual McpTasks.Conformance.McpTaskStoreFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
 virtual McpTasks.Conformance.McpTaskStoreFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
 virtual McpTasks.Conformance.McpTaskStoreFixture.SupportsSecondInstance.get -> bool

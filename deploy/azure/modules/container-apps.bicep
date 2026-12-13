@@ -62,6 +62,9 @@ param keyVaultKeyId string
 @description('Login server of the run\'s Azure Container Registry (CLD-056). Empty for an external image (GHCR, public): then no registry is configured. With a value, the app and the job pull with the user-assigned identity (role AcrPull, modules/registry-pull.bicep), never with a password.')
 param registryServer string = ''
 
+@description('Fully qualified Service Bus namespace (modules/service-bus.bicep). Not empty = the sample server runs with the signal broker (CLD-069).')
+param serviceBusNamespace string = ''
+
 param workspaceName string = 'log-mcptasks'
 param environmentName string = 'cae-mcptasks'
 param appName string = 'ca-sample'
@@ -98,7 +101,22 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
 
 // The key ring (task database) is always wrapped with the Key Vault key, by the app and by `migrate`
 // (which creates the first key) alike (CLD-041).
-var commonEnv = [
+// The broker (CLD-069) reaches Service Bus with the same user-assigned identity (data roles of
+// modules/service-bus.bicep); the setting names are the contract with the sample server (reference module), which
+// reads them for serving and for `migrate`.
+var brokerEnv = empty(serviceBusNamespace) ? [] : [
+  {
+    name: 'ServiceBus__Namespace'
+    value: serviceBusNamespace
+  }
+]
+var azureIdentityEnv = !empty(serviceBusNamespace) ? [
+  {
+    name: 'Sample__ManagedIdentityClientId'
+    value: identityClientId
+  }
+] : []
+var commonEnv = concat([
   {
     name: 'Tasks__Provider'
     value: 'sqlserver'
@@ -111,7 +129,7 @@ var commonEnv = [
     name: 'Sample__DataProtection__ManagedIdentityClientId'
     value: identityClientId
   }
-]
+], brokerEnv, azureIdentityEnv)
 
 var identity = {
   type: 'UserAssigned'

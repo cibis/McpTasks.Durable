@@ -14,4 +14,10 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
   </ItemGroup>
 
+  <!-- Test helpers of the unit tests that broker mode end to end needs (ControlPlane/BrokerModeTests). -->
+  <ItemGroup>
+    <Compile Include="..\McpTasks.Durable.Tests\Fakes\InMemorySignalBroker.cs" Link="Shared\InMemorySignalBroker.cs" />
+    <Compile Include="..\McpTasks.Durable.Tests\Protocol\McpTestConnection.cs" Link="Shared\McpTestConnection.cs" />
+  </ItemGroup>
+
 </Project>

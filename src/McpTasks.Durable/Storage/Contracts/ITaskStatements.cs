@@ -3,7 +3,7 @@ using System.Data.Common;
 namespace McpTasks.Durable.Storage.Contracts;
 
 /// <summary>
-/// Shared statements: written once for both providers, unlike the dialect. Every method takes an
+/// Shared statements: written once for every provider, unlike the dialect. Every method takes an
 /// open <see cref="ConnectionPlane.Data"/> connection, which the caller keeps. The control plane's
 /// shared statements are in <see cref="IControlStatements"/>.
 /// <para>

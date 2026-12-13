@@ -1,8 +1,9 @@
 # Hosting module (`hosting`)
 
 The package's front door: `WithDurableTasks`, `DurableTasksOptions`, validation and startup
-guardrails, health checks, the preStop entry point, extension points (owner resolver, terminal
-callback, labels). Owns the **entire public API**.
+guardrails, health checks, the preStop entry point, extension points (owner resolver, request
+protector, terminal callback, labels, the optional signal broker `IMcpTaskSignalBroker`, DD-14).
+Owns the **entire public API** of the core package.
 
 ## Read for a task
 - Spec: `docs/specs/hosting.md` (HST-*).

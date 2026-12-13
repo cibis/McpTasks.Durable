@@ -17,7 +17,8 @@ There are no such interfaces, conformance suites, examples or chaos scenarios to
 reach the owner within one poll (~0.6 s); queued work starts within ~1 s.
 
 [DD-12](DD-12-optional-request-protection-and-owner-options.md) adds one public interface,
-`IMcpTaskRequestProtector`; the rest of this decision stands.
+`IMcpTaskRequestProtector`. [DD-14](DD-14-signal-broker.md) adds the optional signal broker
+`IMcpTaskSignalBroker`. The rest of this decision stands.
 
 ## Revisit when
 `tasks/get` exceeds 30 % of database statements at measured peak (LT-L3), or a product needs cancel

@@ -4,7 +4,40 @@ All notable changes to the published packages are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the packages use
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0-preview.2] - 2026-12-13
+
+Five packages: the four of 1.0.0-preview.1 plus `McpTasks.Durable.AzureServiceBus`.
+
+### Added
+- Optional signal broker `IMcpTaskSignalBroker` with `McpTaskWork`, `McpTaskSignal` and `McpTaskSignalKind`
+  (HST-045, HST-046, HST-049, HST-050; DD-14):
+  - work wake-ups, targeted signals (cancelled, answered, ended) and a leader channel (instance registered,
+    task queued);
+  - a broker registered in DI switches the instance to broker mode, which replaces polling between instances;
+  - optional with PostgreSQL and SQL Server.
+- `McpTasks.Durable.AzureServiceBus`: the broker on Azure Service Bus Standard, `AddMcpTasksAzureServiceBus(...)`
+  and `AzureServiceBusBrokerOptions`. It uses queue `work` and session queue `signals`, created by
+  infrastructure, not at run time.
+- Broker mode (DD-15): a scheduled leader (timers instead of the 5 s reaper cycle, 30-minute safety scan) and
+  admission statistics computed on demand.
+- Polling mode: idle back-off of the instance loop from 500 ms to 5 s while the instance owns no task (CTL-069).
+- PostgreSQL and SQL Server: a task's stored times stay in order (created, claimed, ended) and its queued and run
+  durations are never negative, also for rows an older version stored out of order (PG-014, SQL-017).
+- Conformance: `DurableTasksFixture.ConfigureServices` hook for extra services such as a broker (CNF-014).
+
+### Not yet validated on Azure
+Preview status: these have not been tested in Azure and should be checked before production use (`docs/known-issues.md`):
+queue-depth scaling of the replicas (off by default), Microsoft Entra ID as the identity provider, failover and
+restart under load, a Service Bus leader take-over under failure, and long soak runs.
+
+### Security
+- Transitive pins `Microsoft.Bcl.Cryptography` 10.0.16, `System.Security.Cryptography.Pkcs` 10.0.13 and
+  `System.Text.Json` 10.0.16 (GHSA-jhxf-6qff-p2jg). They flow into the declared dependencies of
+  `McpTasks.Durable.SqlServer` and `McpTasks.Conformance`, so restoring 1.0.0-preview.2 raises no NuGet audit
+  warning.
+- **1.0.0-preview.1 is affected.** Its `McpTasks.Durable.SqlServer` and `McpTasks.Conformance` packages resolve
+  `Microsoft.Bcl.Cryptography` 10.0.2, which NuGet audit flags. Upgrade to 1.0.0-preview.2, or add direct
+  references to the three packages above at those versions in your own project.
 
 ## [1.0.0-preview.1] - 2026-12-07
 

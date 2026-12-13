@@ -69,6 +69,10 @@ internal static class Calls
     public const string QueueWait = "Metrics.QueueWait";
     public const string InstanceRestarted = "Metrics.InstanceRestarted";
     public const string Diagnostics = "GetDiagnosticsAsync";
+    public const string ReadLiveInstances = "ReadLiveInstancesAsync";
+    public const string ReadUnfinishedTasks = "ReadUnfinishedTasksAsync";
+    public const string ReadUnfinishedTask = "ReadUnfinishedTaskAsync";
+    public const string ReadEarliestDeleteAfter = "ReadEarliestDeleteAfterAsync";
 }
 
 /// <summary>The ordered record of calls on a set of fakes. Safe to use from any thread.</summary>

@@ -5,7 +5,9 @@ by `reference`. This file and `deploy/compose/README.md` are the **configuration
 system tests rely on: keep them stable.
 
 It runs on PostgreSQL (default) or SQL Server, chosen by `Tasks__Provider` (REF-013). Tools,
-endpoints, logs and metrics are the same on both.
+endpoints, logs and metrics are the same on both. Instead of polling between instances it can use
+the optional Azure Service Bus broker (`ServiceBus__Namespace`, see **The broker**, REF-040), with
+either database (SQL Server or Azure SQL).
 
 ## Run
 
@@ -40,6 +42,24 @@ export Tasks__Provider=sqlserver
 export ConnectionStrings__Tasks="Server=…;Database=…;User Id=<migrate login>;Password=…"
 ```
 
+## The broker
+
+Azure Service Bus is an Azure service and is tested only in Azure; there is no local run. See
+`docs/guides/signal-broker.md`.
+
+```bash
+export ServiceBus__Namespace="<namespace>.servicebus.windows.net"      # turns the broker on
+export Sample__ManagedIdentityClientId="<client id>"                    # optional: a user-assigned identity
+dotnet run
+```
+
+- Sign-in is `DefaultAzureCredential`: the managed identity in Azure, your own `az login` locally.
+  The identity needs `Azure Service Bus Data Sender` and `Azure Service Bus Data Receiver`.
+- The broker needs the queues `work` and `signals` (session-enabled), created by the deployment.
+  `migrate` and `prestop` do not use it.
+- The Service Bus broker is tested in Azure with Azure SQL; PostgreSQL in broker mode is tested
+  locally only, with an in-memory broker (DD-14).
+
 ## Commands
 
 | Command | Does |
@@ -62,7 +82,11 @@ export ConnectionStrings__Tasks="Server=…;Database=…;User Id=<migrate login>
 |---|---|---|
 | `ConnectionStrings__Tasks` | required | Main connection; for `migrate`, the schema owner's. |
 | `ConnectionStrings__TasksControl` | unset | PostgreSQL only: direct connection for the three control connections, when the main one goes through PgBouncer. The server fails to start if it is set with `sqlserver`. |
-| `Tasks__Provider` | `postgresql` | `postgresql` or `sqlserver`, for serving and `migrate`. Anything else fails the start. |
+| `Tasks__Provider` | `postgresql` | `postgresql` or `sqlserver` (any casing), for serving and `migrate`. Anything else fails the start. |
+| `ServiceBus__Namespace` | unset (no broker) | Optional. The fully qualified Service Bus namespace, `<namespace>.servicebus.windows.net`. When set, the Service Bus broker (queues `work` and `signals`) replaces the polling between instances, with either provider. |
+| `ServiceBus__WorkQueueName` | `work` | Optional work queue name; blank keeps the default. Used only with `ServiceBus__Namespace`. |
+| `ServiceBus__SignalQueueName` | `signals` | Optional signal queue name (session-enabled); blank keeps the default. Used only with `ServiceBus__Namespace`. |
+| `Sample__ManagedIdentityClientId` | unset | Client id of the user-assigned managed identity for Service Bus. Blank: `DefaultAzureCredential` with its default chain. |
 | `Tasks__*` | library defaults | Every library option (architecture §10), e.g. `Tasks__LeaseSeconds`, `Tasks__SelfFenceAfterSeconds`, `Tasks__MaxConcurrentTasks`, `Tasks__MaxQueuedPerOwner`, `Tasks__AdmissionMaxWait` (`hh:mm:ss`), `Tasks__MainPoolMax`, `Tasks__PreStopEndpoint`. |
 | `Tasks__TerminationGracePeriodSeconds` | 30 | Set it to the platform's stop timeout. The sample also uses it as the host shutdown timeout. |
 | `Tasks__InstanceLabels__<key>` | `name` = instance name | Stored on the instance row. |

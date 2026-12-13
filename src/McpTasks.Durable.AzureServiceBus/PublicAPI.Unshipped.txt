@@ -1,0 +1,12 @@
+#nullable enable
+McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions
+McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions.AzureServiceBusBrokerOptions() -> void
+McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions.SignalQueueName.get -> string!
+McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions.SignalQueueName.set -> void
+McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions.WorkQueueName.get -> string!
+McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions.WorkQueueName.set -> void
+McpTasks.Durable.AzureServiceBus.AzureServiceBusServiceCollectionExtensions
+static McpTasks.Durable.AzureServiceBus.AzureServiceBusServiceCollectionExtensions.AddMcpTasksAzureServiceBus(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! connectionString) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static McpTasks.Durable.AzureServiceBus.AzureServiceBusServiceCollectionExtensions.AddMcpTasksAzureServiceBus(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! connectionString, System.Action<McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static McpTasks.Durable.AzureServiceBus.AzureServiceBusServiceCollectionExtensions.AddMcpTasksAzureServiceBus(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! fullyQualifiedNamespace, Azure.Core.TokenCredential! credential) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static McpTasks.Durable.AzureServiceBus.AzureServiceBusServiceCollectionExtensions.AddMcpTasksAzureServiceBus(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! fullyQualifiedNamespace, Azure.Core.TokenCredential! credential, System.Action<McpTasks.Durable.AzureServiceBus.AzureServiceBusBrokerOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

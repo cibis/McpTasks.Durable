@@ -81,8 +81,8 @@ The sections from here to **Backup and restore** apply only when you call `UseDa
 | Redis (`Microsoft.AspNetCore.DataProtection.StackExchangeRedis`, `PersistKeysToStackExchangeRedis`) | You already run a durable Redis. | Keys are lost if Redis is not persistent; do not use an evicting cache. (not verified) |
 | File share (`PersistKeysToFileSystem`) | **One host only** or a lab. | Not shared across hosts unless the share is, and then locking and permissions are yours. Not for a multi-instance deployment. |
 
-The sample's table store (`DatabaseKeyRing`) is sample code you can copy; it is not part of the
-library.
+The samples' store (`DatabaseKeyRing`, for PostgreSQL and SQL Server) is sample code you can copy;
+it is not part of the library.
 
 ## Protecting the keys at rest
 

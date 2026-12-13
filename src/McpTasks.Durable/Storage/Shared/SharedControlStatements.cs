@@ -6,13 +6,14 @@ using McpTasks.Durable.Storage.Contracts;
 namespace McpTasks.Durable.Storage.Shared;
 
 /// <summary>
-/// The shared control-plane statements, in SQL meant to run on both providers: the only part that
+/// The shared control-plane statements, in SQL meant to run on both SQL providers: the only part that
 /// differs, the current time, comes from <see cref="ITaskStorageProvider.UtcNowSql"/>. No command
 /// sets a timeout: the control connection's limits apply. The caller's token is checked before the
 /// round trip and not handed to the driver, so that a cancellation cannot lift those limits.
 /// </summary>
 /// <remarks>
-/// STO-031, STO-040, STO-041, STO-042, STO-043, STO-044, STO-045, STO-046, STO-048, STO-049
+/// STO-031, STO-040, STO-041, STO-042, STO-043, STO-044, STO-045, STO-046, STO-048, STO-049,
+/// STO-056, STO-057, STO-058, STO-059
 /// </remarks>
 internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IControlStatements
 {
@@ -21,6 +22,9 @@ internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IC
 
     // STO-048.
     private const int _maxCountedBacklog = 500_000;
+
+    // STO-057.
+    private const int _maxUnfinishedBatch = 1000;
 
     private const string _markDead =
         """
@@ -65,6 +69,38 @@ internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IC
             WHERE delete_after < {storage.UtcNowSql}
             ORDER BY delete_after
             OFFSET 0 ROWS FETCH NEXT @count_limit ROWS ONLY) AS due
+        """;
+
+    // The reads for the scheduled leader return the database's now with their rows: the one-row
+    // derived table gives it, and the outer join keeps that row when nothing matches (the row's
+    // other columns are then NULL). The order is the database's own, so the first live instance is
+    // the leader by the rule of the leader check.
+    private readonly string _readLiveInstances =
+        $"""
+        SELECT n.db_now, i.instance_id, i.lease_expires_at
+        FROM (SELECT {storage.UtcNowSql} AS db_now) AS n
+        LEFT JOIN mcptasks.instances AS i
+            ON i.state = 'active' AND i.lease_expires_at > n.db_now
+        ORDER BY i.instance_id
+        """;
+
+    // Two texts rather than "@after IS NULL OR ...", so that each pages along the primary key.
+    private readonly string _readFirstUnfinishedTasks = UnfinishedTasksSql(storage.UtcNowSql, string.Empty);
+
+    private readonly string _readNextUnfinishedTasks =
+        UnfinishedTasksSql(storage.UtcNowSql, "WHERE task_id > @after");
+
+    private const string _readUnfinishedTask =
+        """
+        SELECT task_id, tool_name, status, expires_at
+        FROM mcptasks.active_tasks
+        WHERE task_id = @task_id
+        """;
+
+    // MIN follows the delete_after index.
+    private readonly string _readEarliestDeleteAfter =
+        $"""
+        SELECT {storage.UtcNowSql}, (SELECT MIN(delete_after) FROM mcptasks.finished_tasks)
         """;
 
     public void Register(DbConnection connection, Guid instanceId, TimeSpan lease, string? labels)
@@ -142,6 +178,144 @@ internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IC
             return Convert.ToInt64(count, CultureInfo.InvariantCulture);
         }
     }
+
+    public async Task<LiveInstances> ReadLiveInstancesAsync(
+        DbConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var command = CreateCommand(connection, _readLiveInstances);
+        await using (command.ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                var instances = new List<InstanceLease>();
+                DateTimeOffset? now = null;
+                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    now ??= ReadUtc(reader, 0);
+                    if (!reader.IsDBNull(1))
+                    {
+                        instances.Add(new InstanceLease(reader.GetGuid(1), ReadUtc(reader, 2)));
+                    }
+                }
+
+                return new LiveInstances(
+                    instances,
+                    instances.Count > 0 ? instances[0].InstanceId : null,
+                    now ?? throw new InvalidOperationException("The read returned no row."));
+            }
+        }
+    }
+
+    public async Task<UnfinishedTasksPage> ReadUnfinishedTasksAsync(
+        DbConnection connection,
+        Guid? after,
+        int batchSize,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(batchSize, _maxUnfinishedBatch);
+
+        var command = CreateCommand(
+            connection, after is null ? _readFirstUnfinishedTasks : _readNextUnfinishedTasks);
+        await using (command.ConfigureAwait(false))
+        {
+            Add(command, "@batch_size", DbType.Int32, batchSize);
+            if (after is { } afterId)
+            {
+                Add(command, "@after", DbType.Guid, afterId);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                var tasks = new List<UnfinishedTask>();
+                DateTimeOffset? now = null;
+                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    now ??= ReadUtc(reader, 0);
+                    if (!reader.IsDBNull(1))
+                    {
+                        tasks.Add(ReadUnfinishedTask(reader, 1));
+                    }
+                }
+
+                return new UnfinishedTasksPage(
+                    tasks, now ?? throw new InvalidOperationException("The read returned no row."));
+            }
+        }
+    }
+
+    public async Task<UnfinishedTask?> ReadUnfinishedTaskAsync(
+        DbConnection connection,
+        Guid taskId,
+        CancellationToken cancellationToken)
+    {
+        var command = CreateCommand(connection, _readUnfinishedTask);
+        await using (command.ConfigureAwait(false))
+        {
+            Add(command, "@task_id", DbType.Guid, taskId);
+            cancellationToken.ThrowIfCancellationRequested();
+            var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                return await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false)
+                    ? ReadUnfinishedTask(reader, 0)
+                    : null;
+            }
+        }
+    }
+
+    public async Task<EarliestDeleteAfter> ReadEarliestDeleteAfterAsync(
+        DbConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var command = CreateCommand(connection, _readEarliestDeleteAfter);
+        await using (command.ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                if (!await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("The read returned no row.");
+                }
+
+                return new EarliestDeleteAfter(
+                    reader.IsDBNull(1) ? null : ReadUtc(reader, 1),
+                    ReadUtc(reader, 0));
+            }
+        }
+    }
+
+    // Columns from `first`: task_id, tool_name, status, expires_at.
+    private static UnfinishedTask ReadUnfinishedTask(DbDataReader reader, int first) =>
+        new(
+            reader.GetGuid(first),
+            reader.GetString(first + 1),
+            reader.GetString(first + 2) == StoredValues.From(ActiveTaskStatus.Queued),
+            ReadUtc(reader, first + 3));
+
+    // Time columns and the clock expression are read as DateTime and taken as UTC (contract README).
+    private static DateTimeOffset ReadUtc(DbDataReader reader, int ordinal) =>
+        new(DateTime.SpecifyKind(reader.GetDateTime(ordinal), DateTimeKind.Utc));
+
+    private static string UnfinishedTasksSql(string utcNowSql, string where) =>
+        $"""
+        SELECT n.db_now, t.task_id, t.tool_name, t.status, t.expires_at
+        FROM (SELECT {utcNowSql} AS db_now) AS n
+        LEFT JOIN (
+            SELECT task_id, tool_name, status, expires_at
+            FROM mcptasks.active_tasks
+            {where}
+            ORDER BY task_id
+            OFFSET 0 ROWS FETCH NEXT @batch_size ROWS ONLY) AS t ON 1 = 1
+        ORDER BY t.task_id
+        """;
 
     private static void Add(DbCommand command, string name, DbType type, object? value)
     {

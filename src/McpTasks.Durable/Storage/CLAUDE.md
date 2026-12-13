@@ -1,13 +1,14 @@
 # Storage module (`storage`)
 
-Owns the data model and the contract every provider implements: the thirteen-statement dialect,
-connection planes, startup checks, diagnostics. Implements the shared (non-dialect) statements, the
-read path and the finished-task cache.
+Owns the data model and the contract every provider (PostgreSQL, SQL Server and Azure SQL)
+implements: the thirteen-statement dialect, connection planes, startup checks, diagnostics.
+Implements the shared (non-dialect) SQL statements, the read path and the finished-task cache.
 
 ## Read for a task
 - Spec: `docs/specs/storage.md` (STO-*).
 - Tables, the move, read order, indexes: `docs/architecture/05-data-model.md`.
 - Which columns are not needed, and why: same file §5.1. Decisions: DD-6, DD-7.
+- Reads of the scheduled leader (STO-056…059): DD-15.
 
 ## Contracts
 - **Owns:** `Contracts/` — `ITaskStorageProvider`, `ITaskDialect`, `ConnectionPlane`, task

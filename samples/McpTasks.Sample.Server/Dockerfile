@@ -14,6 +14,7 @@ COPY src/Directory.Build.props src/
 COPY src/McpTasks.Durable/McpTasks.Durable.csproj src/McpTasks.Durable/
 COPY src/McpTasks.Durable.PostgreSql/McpTasks.Durable.PostgreSql.csproj src/McpTasks.Durable.PostgreSql/
 COPY src/McpTasks.Durable.SqlServer/McpTasks.Durable.SqlServer.csproj src/McpTasks.Durable.SqlServer/
+COPY src/McpTasks.Durable.AzureServiceBus/McpTasks.Durable.AzureServiceBus.csproj src/McpTasks.Durable.AzureServiceBus/
 COPY samples/McpTasks.Sample.Server/McpTasks.Sample.Server.csproj samples/McpTasks.Sample.Server/
 RUN dotnet restore samples/McpTasks.Sample.Server/McpTasks.Sample.Server.csproj
 

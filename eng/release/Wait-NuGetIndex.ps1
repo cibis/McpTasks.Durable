@@ -4,9 +4,9 @@
 #   -Mode Present  poll until every package lists the version, at most -TimeoutMinutes (verify-published).
 #   -DryRun        print the URLs that would be read and do nothing else (no network).
 #
-#   powershell -File eng/release/Wait-NuGetIndex.ps1 -Version 1.0.0-preview.1 -Mode Absent
-#   powershell -File eng/release/Wait-NuGetIndex.ps1 -Version 1.0.0-preview.1 -Mode Present -TimeoutMinutes 15
-#   powershell -File eng/release/Wait-NuGetIndex.ps1 -Version 1.0.0-preview.1 -Mode Present -DryRun
+#   powershell -File eng/release/Wait-NuGetIndex.ps1 -Version 1.0.0-preview.2 -Mode Absent
+#   powershell -File eng/release/Wait-NuGetIndex.ps1 -Version 1.0.0-preview.2 -Mode Present -TimeoutMinutes 15
+#   powershell -File eng/release/Wait-NuGetIndex.ps1 -Version 1.0.0-preview.2 -Mode Present -DryRun
 
 [CmdletBinding()]
 param(

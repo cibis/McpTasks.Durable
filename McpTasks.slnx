@@ -3,6 +3,7 @@
     <Project Path="src/McpTasks.Durable/McpTasks.Durable.csproj" />
     <Project Path="src/McpTasks.Durable.PostgreSql/McpTasks.Durable.PostgreSql.csproj" />
     <Project Path="src/McpTasks.Durable.SqlServer/McpTasks.Durable.SqlServer.csproj" />
+    <Project Path="src/McpTasks.Durable.AzureServiceBus/McpTasks.Durable.AzureServiceBus.csproj" />
     <Project Path="src/McpTasks.Conformance/McpTasks.Conformance.csproj" />
     <Project Path="src/McpTasks.Templates/McpTasks.Templates.csproj" />
   </Folder>
@@ -14,6 +15,7 @@
     <Project Path="tests/McpTasks.Durable.Tests/McpTasks.Durable.Tests.csproj" />
     <Project Path="tests/McpTasks.Durable.PostgreSql.Tests/McpTasks.Durable.PostgreSql.Tests.csproj" />
     <Project Path="tests/McpTasks.Durable.SqlServer.Tests/McpTasks.Durable.SqlServer.Tests.csproj" />
+    <Project Path="tests/McpTasks.Durable.AzureServiceBus.Tests/McpTasks.Durable.AzureServiceBus.Tests.csproj" />
     <Project Path="tests/McpTasks.SystemTests/McpTasks.SystemTests.csproj" />
     <Project Path="tests/McpTasks.AuthenticatedSample.Tests/McpTasks.AuthenticatedSample.Tests.csproj" />
   </Folder>

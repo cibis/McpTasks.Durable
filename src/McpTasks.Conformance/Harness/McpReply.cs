@@ -7,19 +7,25 @@ namespace McpTasks.Conformance.Harness;
 /// <summary>The reply to one MCP request, as it came over the wire.</summary>
 internal sealed record McpReply(int HttpStatus, JsonObject? Result, McpError? Error, string Raw)
 {
+    /// <summary>How often the call was repeated after the retryable <c>signal_failed</c> error (CNF-016).</summary>
+    public int SignalRetries { get; init; }
+
     public JsonObject RequireResult()
     {
-        Assert.True(Result is not null, $"Expected a result. HTTP {HttpStatus}: {Raw}");
+        Assert.True(Result is not null, $"Expected a result. {this}");
         return Result!;
     }
 
     public McpError RequireError()
     {
-        Assert.True(Error is not null, $"Expected a JSON-RPC error. HTTP {HttpStatus}: {Raw}");
+        Assert.True(Error is not null, $"Expected a JSON-RPC error. {this}");
         return Error!;
     }
 
-    public override string ToString() => $"HTTP {HttpStatus}: {Raw}";
+    public override string ToString() =>
+        SignalRetries == 0
+            ? $"HTTP {HttpStatus}: {Raw}"
+            : $"HTTP {HttpStatus} after {SignalRetries} signal_failed retries: {Raw}";
 }
 
 /// <summary>A JSON-RPC error object.</summary>

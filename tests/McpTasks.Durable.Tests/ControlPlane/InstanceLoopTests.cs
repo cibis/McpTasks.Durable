@@ -346,6 +346,11 @@ public sealed class InstanceLoopTests
     {
         var idle = TimeSpan.FromSeconds(seconds);
         await using var plane = new ControlPlaneHarness(o => o.IdleClaimInterval = idle);
+
+        // The instance owns a task, so it is not idle and its ticks stay short (CTL-069).
+        var owned = Guid.NewGuid();
+        plane.Registry.Add(owned);
+        plane.Provider.OnPoll = _ => [new InstancePollRow(owned, null)];
         await plane.StartActiveAsync();
         await plane.RunUntilMoreAsync(Calls.Claim, 1);
 

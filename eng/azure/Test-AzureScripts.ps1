@@ -808,6 +808,186 @@ Assert-True ($boardGit -match '(?m)^/\.secrets/') 'the folder of the board state
 $setupText2 = Read-Text 'deploy/azure/SETUP.md'
 Assert-True ($setupText2 -match '(?m)^## 22\. Runtime board' -and $setupText2 -match 'Show-AzureBoard\.ps1' -and $setupText2 -match '127\.0\.0\.1' -and $setupText2 -match 'no login of its own') 'SETUP.md section 22 describes the board (CLD-064)'
 
+Write-Host '== Service Bus: names and templates (CLD-067)'
+$sbn = Get-ServiceBusName 'dev-dev1'
+$asbn = Get-AppServiceBusName 'dev-dev1'
+Assert-True ($asbn -cmatch '^sb-mt-[0-9a-f]{16}$' -and $asbn -cne $sbn -and (Get-RunNames 'dev-dev1').AppServiceBus -ceq $asbn) 'the sample server namespace: sb-mt- + 16 hex, different from the tests namespace of the same run'
+Assert-True ($sbn -cmatch '^sb-mt-[0-9a-f]{16}$' -and $sbn.Length -ge 6 -and $sbn -cne (Get-ServiceBusName 'dev-dev2') -and (Get-RunNames 'dev-dev1').ServiceBus -ceq $sbn -and (Get-ServiceBusName 'run-') -cmatch '[0-9a-f]$') 'Service Bus name: sb-mt- + 16 hex, starts with a letter and ends with a letter or digit even for a run ID ending in -'
+$sbb = Read-Text 'deploy/azure/modules/service-bus.bicep'
+Assert-True ($sbb -match "name: 'Standard'" -and $sbb -match 'disableLocalAuth: true' -and $sbb -notmatch '(?i)listKeys|AuthorizationRules') 'Service Bus: Standard, local auth off, no SAS rule or key (CLD-067)'
+$wq = ([regex]::Match($sbb, "(?s)resource workQueue.*?\n\}")).Value; $sq = ([regex]::Match($sbb, "(?s)resource signalQueue.*?\n\}")).Value
+Assert-True ($wq -match "name: 'work'" -and $wq -match 'requiresSession: false' -and $wq -match "defaultMessageTimeToLive: 'PT10M'") 'queue work: no sessions, TTL 10 min (SBR-008)'
+Assert-True ($sq -match "name: 'signals'" -and $sq -match 'requiresSession: true' -and $sq -match "defaultMessageTimeToLive: 'PT15M'" -and $sq -match "lockDuration: 'PT30S'") 'queue signals: sessions, TTL 15 min, lock 30 s (SBR-008)'
+$sqTtl = [regex]::Match($sq, "defaultMessageTimeToLive: '(PT[0-9HMS]+)'").Groups[1].Value
+Assert-True ($sqTtl -and [Xml.XmlConvert]::ToTimeSpan($sqTtl) -ge [TimeSpan]::FromMinutes(10)) 'queue signals: TTL at least 10 min (the leader session messages live 10 min, SBR-008)'
+foreach ($q in $wq, $sq) { Assert-True ($q -match "lockDuration: 'PT30S'" -and $q -match 'maxDeliveryCount: 10' -and $q -match 'deadLetteringOnMessageExpiration: false' -and $q -match 'requiresDuplicateDetection: false') 'queue: lock 30 s, 10 deliveries, no dead-lettering on expiry, no duplicate detection (SBR-008)' }
+Assert-True ($sbb -match '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39' -and $sbb -match '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0' -and ([regex]::Matches($sbb, 'scope: namespace')).Count -eq 2 -and $sbb -match 'principalType: p\.type' -and $sbb -notmatch '(?i)Data Owner|090c5cfd') 'Service Bus: Data Sender and Data Receiver at the namespace, no Data Owner (CLD-068)'
+$main = Read-Text 'deploy/azure/main.bicep'
+Assert-True ($main -match 'param deployServiceBus bool = false' -and $main -match "param dataPrincipalId string = ''") 'main.bicep: Service Bus and the test principal are off by default'
+Assert-True ($main -match "var appBroker = deployHosting && deployServiceBus" -and $main -match "module serviceBus 'modules/service-bus\.bicep' = if \(deployServiceBus\)" -and $main -match "(?s)module appServiceBus 'modules/service-bus\.bicep' = if \(appBroker\).*?namespaceName: appServiceBusName.*?principals: appPrincipals" -and $main -match '(?s)module serviceBus .*?principals: testPrincipals' -and $main -match 'serviceBusNamespace: appServiceBus\.\?outputs\.fullyQualifiedNamespace') 'main.bicep: the tests namespace with the test identity only; a deployed server always gets its own namespace with the managed identity only (exclusive leader session, CLD-067)'
+Assert-True ($main -match '(?s)var testPrincipals = empty\(dataPrincipalId\).*?var appPrincipals = deployHosting \?.*?identityPrincipalId') 'main.bicep: the data principals are the test identity and, with hosting, the managed identity'
+$ca = Read-Text 'deploy/azure/modules/container-apps.bicep'
+foreach ($s in 'ServiceBus__Namespace', 'Sample__ManagedIdentityClientId') { Assert-True ($ca.Contains("name: '$s'")) "container-apps.bicep sets $s (CLD-069)" }
+Assert-True ($ca -match "(?s)name: 'Tasks__Provider'\s*value: 'sqlserver'" -and $ca -match '(?m)^var brokerEnv = empty\(serviceBusNamespace\)' -and $ca -match '(?m)^var azureIdentityEnv = !empty\(serviceBusNamespace\)' -and $ca -match 'concat\(\[[\s\S]*?\], brokerEnv, azureIdentityEnv\)') 'the app and the job run on SQL Server and get the broker settings only when a namespace is given'
+Assert-True (([regex]::Matches($ca, "env: concat\(commonEnv, \[\s*\{\s*name: 'ConnectionStrings__Tasks'")).Count -eq 2 -and $ca -notmatch "name: 'ConnectionStrings__TasksControl'") 'the app and the job always get the SQL connection string, and TasksControl is never set'
+
+Write-Host '== Service Bus: scripts (CLD-068, CLD-069)'
+function global:az { throw 'az must not be called' }   # a real run (no -DryRun) must stop before any az call
+Assert-Throws { & (Join-Path $PSScriptRoot 'Invoke-AzureUp.ps1') -RunId t1 -Location westeurope -Owner x -DeployServiceBus -DataPrincipalId 'not-a-guid' } 'not an object id' 'Invoke-AzureUp refuses a principal id that is not a GUID'
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+$upText = Read-Text 'eng/azure/Invoke-AzureUp.ps1'
+Assert-True ($upText -match "deployServiceBus\s+= @\{ value = \[bool\]\`$DeployServiceBus \}" -and $upText -match '\[switch\]\$DeployServiceBus') 'Invoke-AzureUp: Service Bus is a switch, off by default'
+Assert-True ((Read-Text '.github/workflows/azure.yml') -notmatch '(?i)DeployServiceBus|Invoke-AzureTier|servicebus') 'the CI workflows are unchanged: no Service Bus (workflows come later)'
+$dp = ConvertTo-DataPrincipal -UserType user -ObjectId ' AAAAAAAA-0000-0000-0000-000000000001 '
+Assert-True ($dp.Id -ceq 'aaaaaaaa-0000-0000-0000-000000000001' -and $dp.Type -ceq 'User') 'data principal: a user object id, trimmed and lower case'
+Assert-True ((ConvertTo-DataPrincipal -UserType servicePrincipal -ObjectId 'aaaaaaaa-0000-0000-0000-000000000001').Type -ceq 'ServicePrincipal' -and $null -eq (ConvertTo-DataPrincipal -UserType user -ObjectId '') -and $null -eq (ConvertTo-DataPrincipal -UserType user -ObjectId 'Request_ResourceNotFound')) 'data principal: a service principal sign-in; nothing or an error text gives none'
+Assert-True ((Get-PermissionAdvice -Roles @('Contributor') -ProfileName database -ServiceBus).Level -eq 'warn' -and (Get-PermissionAdvice -Roles @('Contributor') -ProfileName database -ServiceBus).Message -match 'Data Sender' -and (Get-PermissionAdvice -Roles @('Owner') -ProfileName database -ServiceBus).Level -eq 'ok' -and (Get-PermissionAdvice -Roles @('Contributor') -ProfileName database).Level -eq 'ok') 'permissions: -WithServiceBus needs a role that writes role assignments; the database profile alone needs only Contributor'
+Assert-True (@(Get-EnvRequiredProviders database -ServiceBus) -contains 'Microsoft.ServiceBus' -and @(Get-EnvRequiredProviders hosting) -notcontains 'Microsoft.ServiceBus') 'providers: ServiceBus only with its switch'
+$planSb = Get-EnvPlan -Name dev1 -ProfileName database -Databases 1 -Sku S1 -ExpiresHours 8 -Prices $prices -ServiceBus
+$tgSb = New-EnvTags $planSb
+Assert-True ($tgSb['env-servicebus'] -ceq 'on' -and -not (New-EnvTags $planDb).ContainsKey('env-servicebus')) 'tag env-servicebus only with the switch'
+$planTxt = (Format-EnvPlan -Plan $planSb -Location westeurope) -join "`n"
+Assert-True ($planTxt -match 'service bus\s+: sb-mt-' -and $planTxt -match 'service bus Standard') 'the plan shows the namespace and its cost line'
+$rowSb = Get-EnvRow -Group ([pscustomobject]@{ name = 'rg-mcptasks-dev-dev1'; location = 'x'; tags = [pscustomobject]@{ 'env-name' = 'dev1'; 'env-profile' = 'database'; 'env-databases' = '1'; 'env-sku' = 'S1'; 'env-servicebus' = 'on'; created = '2026-12-04T10:00:00Z'; expires = '2026-12-04T18:00:00Z' } }) -Now ([datetime]::Parse('2026-12-04T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)) -Prices $prices
+Assert-True ([math]::Abs($rowSb.CostSoFarUsd - (2 * 0.0403 + 2 * 0.0135)) -lt 0.001) 'Show counts the Service Bus hours in the cost so far'
+$startText = Read-Text 'eng/azure/Start-AzureEnv.ps1'
+Assert-True (([regex]::Matches($startText, '@svcArgs')).Count -eq 3 -and ([regex]::Matches($startText, '-Database app @svcArgs')).Count -eq 2) 'Start passes the services to all three deployments'
+Assert-True ($startText -match "\`$doc\['serviceBus'\]" -and $startText -match 'Get-EnvServiceLoadCommands') 'Start saves the namespace and prints its load line'
+$svcLines = @(Get-EnvServiceLoadCommands -Path 'C:\x\azure-env-dev1.json' -ServiceBus)
+Assert-True ($svcLines.Count -eq 1 -and $svcLines[0] -match 'MCPTASKS_SERVICEBUS_NAMESPACE.*\.serviceBus\.namespace') 'the load line reads the namespace'
+function global:az { throw 'az must not be called in a dry run' }
+$drySb = (& $startScript -Name dev1 -Location westeurope -WithServiceBus -DryRun *>&1 | Out-String)
+$drySbHost = (& $startScript -Name dev1 -Location westeurope -Profile hosting -WithServiceBus -DryRun *>&1 | Out-String)
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+Assert-True ($drySb -notmatch 'must not be called' -and $drySbHost -notmatch 'must not be called') 'dry runs with Service Bus call no az command'
+Assert-True ($drySb -match 'provider show --namespace Microsoft\.ServiceBus' -and $drySb -match 'az ad signed-in-user show --query id' -and ([regex]::Matches($drySb, 'Service Bus namespace sb-mt-[0-9a-f]{16} \(Standard')).Count -eq 1) 'dry run: the provider, the object id and one deployment with the namespace (database profile)'
+$hostAppNs = (Get-RunNames 'dev-dev1').AppServiceBus
+Assert-True (([regex]::Matches($drySbHost, 'Service Bus namespace sb-mt-[0-9a-f]{16} \(Standard')).Count -eq 3 -and $drySbHost -match "sample server provider sqlserver, with the signal broker on $hostAppNs" -and $drySbHost -match "Service Bus namespace $hostAppNs of the sample server" -and $drySbHost -match "app broker\s+: $hostAppNs") 'dry run (hosting): the tests namespace in all three deployments, the server with the broker on its own namespace'
+Assert-True ($dryHost -notmatch 'Service Bus namespace' -and $dryHost -match 'sample server provider sqlserver' -and $dryDb -notmatch 'signed-in-user show --query id') 'without the switch nothing changes: no Service Bus, no object id lookup'
+
+Write-Host '== broker tier (CLD-070 to CLD-072)'
+Assert-True ($prices.serviceBus.standardBasePerHour -eq 0.0135) 'prices.json: Service Bus Standard 0.0135 USD per hour'
+$u = [pscustomobject]@{ databases = @(); containerApps = @(); environmentHours = 0; serviceBusHours = 1.2; runnerMinutes = 0 }
+$ue = Get-RunCostEstimate -Usage $u -Prices $prices
+Assert-True ([math]::Abs($ue.AzureUsd - (2 * 0.0135)) -lt 0.0001 -and @($ue.Lines).Count -eq 1) 'the estimate counts Service Bus per started hour'
+$tb = Get-TierCost -Definition (Get-TierDefinition -Tier broker) -Prices $prices
+$tbw = Get-TierCost -Definition (Get-TierDefinition -Tier broker -WithSample) -Prices $prices
+$tbs = Get-TierCost -Definition (Get-TierDefinition -Tier broker -SystemTests) -Prices $prices
+Write-Host ("       tier broker {0} USD, broker with the sample {1} USD, broker with system tests {2} USD" -f $tb.PeriodUsd, $tbw.PeriodUsd, $tbs.PeriodUsd)
+Assert-True ([math]::Abs($tb.PeriodUsd - 0.1143) -lt 0.0005 -and [math]::Abs($tbw.PeriodUsd - 0.6359) -lt 0.0005 -and [math]::Abs($tbs.PeriodUsd - 1.5092) -lt 0.0005) 'tier estimates: broker 0.1143, broker with the sample 0.6359 (two namespaces), broker with system tests 1.5092 USD (CLD-072)'
+$dB = Get-TierDefinition -Tier broker; $dW = Get-TierDefinition -Tier broker -WithSample; $dS = Get-TierDefinition -Tier broker -SystemTests
+Assert-True ($dB.ServiceBus -and $dB.Profile -eq 'database' -and $dB.Sku -eq 'S2' -and $dB.Databases -eq 1 -and $dW.Profile -eq 'hosting' -and $dS.Profile -eq 'hosting' -and $dS.WithSample -and $dS.RunHours -eq 3) 'tiers: broker = one S2 database (like the fast tier) with Service Bus; -WithSample and -SystemTests = hosting on SQL Server with the broker'
+$n1 = New-TierEnvName -Tier broker; $n2 = New-TierEnvName -Tier broker
+Assert-True ((Test-EnvName $n1) -and $n1 -cmatch '^t-broker-[a-z0-9]{6}$' -and $n1 -cne $n2 -and (New-TierEnvName -Tier broker -Suffix abc123) -ceq 't-broker-abc123') 'tier environment names: t-<tier>-<6 random>, valid environment names'
+$fakeSecrets = '{"resourceGroup":"rg-mcptasks-dev-x","appName":"ca-sample","baseUrl":"https://x.example.invalid","databases":[{"name":"db1","connectionString":"db1-cs"}],"appDatabase":{"connectionString":"app-cs"},"serviceBus":{"namespace":"sb.example.invalid"}}' | ConvertFrom-Json
+$appNsSecrets = '{"databases":[{"connectionString":"db1-cs"}],"serviceBus":{"namespace":"tests.example.invalid","appNamespace":"app.example.invalid"}}' | ConvertFrom-Json
+Assert-True ((Get-TierTestEnv -Tier broker -Secrets $appNsSecrets).Tests['MCPTASKS_SERVICEBUS_NAMESPACE'] -ceq 'tests.example.invalid') 'the tests never get the namespace of the running server (appNamespace)'
+$tbEnv = Get-TierTestEnv -Tier broker -Secrets $fakeSecrets
+Assert-True ($tbEnv.Tests['MCPTASKS_SERVICEBUS_NAMESPACE'] -ceq 'sb.example.invalid' -and $tbEnv.Tests['MCPTASKS_SQLSERVER_CONNECTION'] -ceq 'db1-cs' -and $tbEnv.System['MCPTASKS_SQLSERVER_CONNECTION'] -ceq 'app-cs' -and $tbEnv.System['MCPTASKS_SYSTEM_TARGET'] -ceq 'azure' -and $tbEnv.System['MCPTASKS_AZURE_APP_NAME'] -ceq 'ca-sample') 'broker tier variables: namespace and db1 for the tests, the CLD-025 set with the app database for the system step'
+Assert-Throws { Get-TierTestEnv -Tier broker -Secrets ('{"databases":[]}' | ConvertFrom-Json) } 'no Service Bus namespace' 'a secrets file without the namespace fails clearly'
+Assert-True ((@(Get-TierTestEnvNames -Tier broker -SystemTests) -join ',') -match 'MCPTASKS_AZURE_BASE_URL' -and @(Get-TierTestEnvNames -Tier broker).Count -eq 2) 'the dry run names the variables without reading a file'
+$tierScript = Join-Path $PSScriptRoot 'Invoke-AzureTier.ps1'
+$errs = $null; $toks = $null
+[void][Management.Automation.Language.Parser]::ParseFile($tierScript, [ref]$toks, [ref]$errs)
+Assert-True (@($errs).Count -eq 0) 'Invoke-AzureTier.ps1 parses'
+function global:az { throw 'az must not be called in a dry run' }
+$dryTb = (& $tierScript -Tier broker -Location westeurope -Name t-broker-test01 -DryRun *>&1 | Out-String)
+$dryTbw = (& $tierScript -Tier broker -Location westeurope -Name t-broker-test01 -WithSample -DryRun *>&1 | Out-String)
+$dryTbs = (& $tierScript -Tier broker -Location westeurope -Name t-broker-test01 -SystemTests -BudgetUsd 1.60 -DryRun *>&1 | Out-String)
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+foreach ($o in $dryTb, $dryTbw, $dryTbs) { Assert-True ($o -notmatch 'must not be called' -and $o -match 'dry run done') 'tier dry run calls no az command and finishes' }
+Assert-True ($dryTbw -match 'Service Bus namespace sb-mt-[0-9a-f]{16} of the sample server' -and $dryTb -notmatch 'of the sample server') 'broker tier dry run: the sample server (only with -WithSample) gets its own namespace'
+Assert-True ($dryTb -match 'Service Bus namespace sb-mt-' -and $dryTb -notmatch '== 6\. sample server' -and $dryTb -match 'test-azure-fast\.ps1 -Tier broker' -and $dryTbw -match '== 6\. sample server' -and $dryTbw -notmatch 'McpTasks\.SystemTests' -and $dryTb -notmatch 'McpTasks\.SystemTests' -and $dryTbs -match 'McpTasks\.SystemTests') 'broker tier dry run: Service Bus and the tests; the sample server only with -WithSample; system scenarios only with -SystemTests'
+foreach ($o in $dryTb, $dryTbw) {
+    $iTest = $o.IndexOf('test-azure-fast.ps1 -Tier'); $iDown = $o.IndexOf('== teardown: Stop-AzureEnv.ps1')
+    Assert-True ($iTest -ge 0 -and $iDown -gt $iTest -and $o -match 'az group delete --name rg-mcptasks-dev-t-') 'the teardown runs after the tests and deletes the group'
+    Assert-True ($o -notmatch 'Password=' -and $o -notmatch '[A-Za-z0-9]{32}') 'tier dry run output holds no password'
+}
+Assert-Throws { & $tierScript -Tier broker -Location westeurope -SystemTests -DryRun } 'above the budget' 'broker with system tests (1.5092 USD) is refused at the default budget of 1.00 USD'
+Assert-Throws { & $tierScript -Tier other -Location westeurope -DryRun } 'Invalid -Tier' 'an unknown tier is refused'
+$tierText = Read-Text 'eng/azure/Invoke-AzureTier.ps1'
+Assert-True ($tierText -match '(?s)finally \{.*?Restore-EnvVars \$saved.*?Stop-AzureEnv\.ps1" -Name \$Name -Yes' -and $tierText -match '\$started = \$true' -and $tierText -notmatch 'Write-Host[^\r\n]*\$env2\.(Tests|System)\[') 'Invoke-AzureTier: the teardown is in finally, the caller variables are restored, values are never printed (CLD-071)'
+$fastText = Read-Text 'eng/test-azure-fast.ps1'
+Assert-True ($fastText -match "ValidateSet\('sqlserver', 'broker'\)" -and $fastText -match 'tests/McpTasks\.Durable\.AzureServiceBus\.Tests' -and $fastText -notmatch 'PostgreSql\.Tests') 'test-azure-fast.ps1: tiers sqlserver (default) and broker, no PostgreSQL step'
+Assert-True ($fastText -match "(?s)Invoke-Step 'core unit tests'.*?Conformance'\)\s*if \(\`$Tier -eq 'broker'\) \{\s*Invoke-Step '[^']*Broker=Real[^']*' @\(\s*'test', '--project', 'tests/McpTasks\.Durable\.SqlServer\.Tests', '--no-build',\s*'--filter-trait', 'Broker=Real', '--filter-not-trait', 'Server=Own'\)\s*Invoke-Step 'Service Bus broker tests") 'broker tier: the fast subset on Azure SQL, then the SQL Server Broker=Real tests, then the Service Bus tests; the sqlserver steps unchanged (CLD-070)'
+Assert-True (([regex]::Matches($fastText, "'test', '--project', \`$project, '--no-build', '--filter-trait', 'Category=Azure'")).Count -eq 1 -and $fastText -match "if \(\`$Tier -eq 'broker' -and -not \`$env:MCPTASKS_SERVICEBUS_NAMESPACE\)" -and $fastText -notmatch 'Start-Job|-Parallel|&\s*$') 'test-azure-fast.ps1: the Service Bus project runs with Category=Azure, the broker tier needs the namespace, steps run one after the other (exclusive leader session)'
+$authStep = [regex]::Match($fastText, "(?s)Invoke-Step 'Service Bus broker tests.*?finally \{[^\r\n]*\}\r?\n\}").Value
+Assert-True ($authStep -match "'test', '--project', \`$authProject, '--no-build', '--filter-trait', 'Broker=Real'\)" -and $fastText -match "\`$authProject = 'tests/McpTasks\.AuthenticatedSample\.Tests'" -and $authStep -match 'Get-AuthSamplePair \$savedPairs' -and $authStep -match 'finally \{ \$env:MCPTASKS_SERVICEBUS_QUEUE_PAIRS = \$savedPairs \}' -and $authStep -notmatch 'filter-not-trait|filter-namespace') 'test-azure-fast.ps1: the authenticated sample step runs last in the broker block with exactly Broker=Real, its own process, one pair, the variable restored (CLD-076)'
+Assert-True (([regex]::Matches($fastText, 'AuthenticatedSample')).Count -ge 2 -and $fastText.IndexOf("if (`$Tier -eq 'broker') {") -lt $fastText.IndexOf('Authenticated sample broker tests')) 'test-azure-fast.ps1: the authenticated sample is only in the broker tier, the sqlserver tier is unchanged (CLD-076)'
+Invoke-Expression ([regex]::Match($fastText, '(?s)function Get-AuthSamplePair.*?\r?\n\}').Value)
+Assert-True ((Get-AuthSamplePair '1,2,3,4') -ceq '1' -and (Get-AuthSamplePair '7') -ceq '7' -and $null -eq (Get-AuthSamplePair '') -and $null -eq (Get-AuthSamplePair $null) -and $null -eq (Get-AuthSamplePair '1;2')) 'authenticated sample pair: the first number of the set, none without a set (CLD-076)'
+$specText76 = Read-Text 'docs/specs/cloud.md'; $setupText76 = Read-Text 'deploy/azure/SETUP.md'
+Assert-True ($specText76 -match '\| CLD-076 \|' -and $setupText76 -match '(?m)^### 23\.6 ') 'CLD-076 is in the spec and SETUP.md section 23.6 describes it'
+$savedSb = $env:MCPTASKS_SERVICEBUS_NAMESPACE; $savedSq = $env:MCPTASKS_SQLSERVER_CONNECTION
+$env:MCPTASKS_SERVICEBUS_NAMESPACE = $null; $env:MCPTASKS_SQLSERVER_CONNECTION = $null
+$qo = & $psExe -NoProfile -File (Join-Path $repo 'eng/test-azure-fast.ps1') -Tier broker 2>&1 | Out-String; $qe = $LASTEXITCODE
+$env:MCPTASKS_SQLSERVER_CONNECTION = 'Server=example.invalid'
+$bo = & $psExe -NoProfile -File (Join-Path $repo 'eng/test-azure-fast.ps1') -Tier broker 2>&1 | Out-String; $be = $LASTEXITCODE
+$env:MCPTASKS_SERVICEBUS_NAMESPACE = $savedSb; $env:MCPTASKS_SQLSERVER_CONNECTION = $savedSq
+Assert-True ($qe -eq 2 -and $qo -match 'MCPTASKS_SQLSERVER_CONNECTION is not set' -and $be -eq 2 -and $bo -match 'MCPTASKS_SERVICEBUS_NAMESPACE is not set') 'test-azure-fast.ps1 exits 2 with a clear message when a tier variable is unset (CLD-070)'
+$setupText3 = Read-Text 'deploy/azure/SETUP.md'
+Assert-True ($setupText3 -match '(?m)^## 23\. Broker tier' -and $setupText3.Contains('0.1143') -and $setupText3.Contains('0.6359') -and $setupText3.Contains('1.5092') -and $setupText3 -match 'leader' -and $setupText3 -match 'Broker=Real' -and $setupText3 -match 'Invoke-AzureTier\.ps1' -and $setupText3 -match 'MCPTASKS_SERVICEBUS_NAMESPACE' -and $setupText3 -match '\| 11 \|.*\| 23 \|') 'SETUP.md section 23 quotes the tier costs and variables; the checklist names it (CLD-072)'
+
+Write-Host '== parity run: the same stages with and without the broker (CLD-073 to CLD-075)'
+$sbb2 = Read-Text 'deploy/azure/modules/service-bus.bicep'
+$nwq = ([regex]::Match($sbb2, "(?s)resource numberedWorkQueues.*?\n\}\]")).Value; $nsq = ([regex]::Match($sbb2, "(?s)resource numberedSignalQueues.*?\n\}\]")).Value
+Assert-True ($sbb2 -match '@maxValue\(16\)\s*param numberedQueuePairs int = 0' -and $nwq -match 'range\(1, numberedQueuePairs\)' -and $nwq -match "name: 'work-\$\{i\}'" -and $nsq -match "name: 'signals-\$\{i\}'") 'service-bus.bicep: numbered pairs work-<n>/signals-<n>, 0 to 16, default none (CLD-073)'
+foreach ($pair in @(@($wq, $nwq), @($sq, $nsq))) {
+    $propsOf = { param($t) ([regex]::Match($t, '(?s)properties: \{.*?\}')).Value -replace '\s+', ' ' }
+    Assert-True ((& $propsOf $pair[0]) -ceq (& $propsOf $pair[1]) -and (& $propsOf $pair[1]).Length -gt 20) 'a numbered queue has exactly the settings of its unnumbered queue (SBR-008, CLD-073)'
+}
+$main2 = Read-Text 'deploy/azure/main.bicep'
+Assert-True ($main2 -match "(?s)module serviceBus 'modules/service-bus\.bicep'.*?numberedQueuePairs: 16" -and ([regex]::Match($main2, "(?s)module appServiceBus 'modules/service-bus\.bicep'.*?\n\}")).Value -notmatch 'numberedQueuePairs') 'main.bicep: 16 pairs in the tests namespace, none in the sample server namespace (CLD-073)'
+$pdS = Get-ParityDefinition -Tier sqlserver; $pdB = Get-ParityDefinition -Tier broker
+Assert-True ($pdS.Profile -eq 'hosting' -and $pdS.Databases -eq 5 -and $pdS.Sku -eq 'S2' -and -not $pdS.ServiceBus -and $pdB.ServiceBus -and $pdB.Databases -eq 5 -and $pdB.RunHours -eq 3 -and $pdS.ExpiresHours -eq 4 -and @(Get-EnvDatabaseNames -ProfileName hosting -Databases $pdS.Databases).Count -eq 6) 'parity setups: identical hosting environments (5 test databases + app = 6, S2), Service Bus only for broker'
+Assert-Throws { Get-ParityDefinition -Tier sqlserver -Groups @('g1', 'g2', 'g3', 'g4', 'g5') } '1 to 4 groups' 'at most 4 full groups (cost rule)'
+$pnS = New-ParityEnvName -Tier sqlserver; $pnB = New-ParityEnvName -Tier broker
+Assert-True ((Test-EnvName $pnS) -and $pnS -cmatch '^p-sql-[a-z0-9]{6}$' -and (Test-EnvName $pnB) -and $pnB -cmatch '^p-sb-[a-z0-9]{6}$' -and (New-ParityEnvName -Tier broker -Suffix abc123) -ceq 'p-sb-abc123') 'parity environment names: p-sql-/p-sb- + 6 random, valid environment names'
+$pcS = Get-ParityCost -Definition $pdS -Prices $prices; $pcB = Get-ParityCost -Definition $pdB -Prices $prices
+Write-Host ("       parity sqlserver {0} USD, parity broker {1} USD" -f $pcS.PeriodUsd, $pcB.PeriodUsd)
+Assert-True ([math]::Abs($pcS.PeriodUsd - 2.6382) -lt 0.0005 -and [math]::Abs($pcB.PeriodUsd - 2.7192) -lt 0.0005 -and $pcB.PeriodUsd -lt 3.00) 'parity estimates: sqlserver 2.6382, broker 2.7192 USD, both under the default budget 3.00 (CLD-075)'
+$qp = Get-ParityQueuePairs -Groups @('g1', 'g2', 'g3', 'g4')
+$allNums = @($qp.Values | ForEach-Object { $_ -split ',' } | ForEach-Object { [int]$_ })
+Assert-True ($qp['fast'] -ceq '1,2,3,4' -and $qp['g1'] -ceq '5,6,7' -and $qp['g4'] -ceq '14,15,16' -and $allNums.Count -eq 16 -and @($allNums | Sort-Object -Unique).Count -eq 16 -and ($allNums | Measure-Object -Maximum).Maximum -eq 16) 'queue pair sets: disjoint, within 1..16, fast 1-4, 3 per group'
+$psec = '{"databases":[{"connectionString":"db1-cs"},{"connectionString":"db2-cs"},{"connectionString":"db3-cs"}],"serviceBus":{"namespace":"tests.example.invalid","appNamespace":"app.example.invalid"}}' | ConvertFrom-Json
+$peB = Get-ParityStageEnv -Tier broker -Secrets $psec -DatabaseIndex 2 -QueuePairs '8,9,10'
+$peS = Get-ParityStageEnv -Tier sqlserver -Secrets $psec -DatabaseIndex 0
+Assert-True ($peB['MCPTASKS_SQLSERVER_CONNECTION'] -ceq 'db3-cs' -and $peB['MCPTASKS_SERVICEBUS_NAMESPACE'] -ceq 'tests.example.invalid' -and $peB['MCPTASKS_SERVICEBUS_QUEUE_PAIRS'] -ceq '8,9,10') 'broker stage variables: its database, the TESTS namespace, its pair set'
+Assert-True ($peS['MCPTASKS_SQLSERVER_CONNECTION'] -ceq 'db1-cs' -and $peS.Contains('MCPTASKS_SERVICEBUS_NAMESPACE') -and $null -eq $peS['MCPTASKS_SERVICEBUS_NAMESPACE'] -and $peS.Contains('MCPTASKS_SERVICEBUS_QUEUE_PAIRS') -and $null -eq $peS['MCPTASKS_SERVICEBUS_QUEUE_PAIRS']) 'sqlserver stage variables: the Service Bus variables are removed (no broker mode from the shell)'
+Assert-Throws { Get-ParityStageEnv -Tier broker -Secrets $psec -DatabaseIndex 5 -QueuePairs '1' } 'no test database number 6' 'a missing database fails clearly'
+Assert-Throws { Get-ParityStageEnv -Tier broker -Secrets $psec -DatabaseIndex 0 -QueuePairs '1;2' } 'Invalid queue pair set' 'a malformed pair set is refused'
+$logText = "Test run summary: Passed!`n  total: 10`n  failed: 0`n  succeeded: 9`n  skipped: 1`n  duration: 3s`nTest run summary: Failed!`n  total: 5`n  failed: 2`n  succeeded: 3`n  skipped: 0`n"
+$lc = Get-TestLogCounts $logText
+Assert-True ($lc.Total -eq 15 -and $lc.Failed -eq 2 -and $lc.Succeeded -eq 12 -and $lc.Skipped -eq 1 -and $null -eq (Get-TestLogCounts 'no summary').Total) 'test log counts: summed over every test summary; none without a summary'
+$sumLines = Format-ParitySummary -Tier broker -Name p-sb-abc123 -LogDir 'TestResults/x' -Teardown 'done, verified clean' -Stages @(
+    [pscustomobject]@{ Name = 'fast'; Status = 'passed'; Counts = $lc; Seconds = 12; Logs = @('fast.log') },
+    [pscustomobject]@{ Name = 'full'; Status = 'FAILED'; Counts = $null; Seconds = 3; Logs = @() },
+    [pscustomobject]@{ Name = 'inspector'; Status = 'skipped'; Counts = $null; Seconds = 0; Logs = @() })
+$sumText = $sumLines -join "`n"
+Assert-True ($sumText -match 'setup broker, environment p-sb-abc123' -and $sumText -match 'fast\s+passed\s+12 s\s+total 15, failed 2' -and $sumText -match 'full\s+FAILED' -and $sumText -match 'inspector\s+skipped' -and $sumText -match 'log: fast\.log' -and $sumText -match 'teardown\s+done, verified clean') 'summary: one line per stage with status, seconds, counts and logs, then the teardown (CLD-075)'
+$parityScript = Join-Path $PSScriptRoot 'Invoke-AzureParity.ps1'
+$errs = $null; $toks = $null
+[void][Management.Automation.Language.Parser]::ParseFile($parityScript, [ref]$toks, [ref]$errs)
+Assert-True (@($errs).Count -eq 0) 'Invoke-AzureParity.ps1 parses'
+function global:az { throw 'az must not be called in a dry run' }
+$dryPs = (& $parityScript -Tier sqlserver -Location westeurope -Name p-sql-test01 -DryRun *>&1 | Out-String -Width 400)   # wide: no line is wrapped
+$dryPb = (& $parityScript -Tier broker -Location westeurope -Name p-sb-test01 -DryRun *>&1 | Out-String -Width 400)
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+foreach ($o in $dryPs, $dryPb) {
+    Assert-True ($o -notmatch 'must not be called' -and $o -match 'Parity run (sqlserver|broker) dry run done') 'parity dry run calls no az command and finishes'
+    $i1 = $o.LastIndexOf('test-azure-fast.ps1 -Tier'); $i2 = $o.LastIndexOf('Invoke-AzureFullGroup.ps1 -GroupName g4 -NoBuild'); $i3 = $o.LastIndexOf('Start-InspectorEnv.ps1 -Mode auto -Target azure -AzureEnv'); $iD = $o.IndexOf('== teardown: Stop-AzureEnv.ps1')
+    Assert-True ($i1 -ge 0 -and $i2 -gt $i1 -and $i3 -gt $i2 -and $iD -gt $i3 -and $o -match 'az group delete --name rg-mcptasks-dev-p-' -and $o -match '== summary: setup') 'parity dry run: fast, full, inspector, then the teardown and the summary'
+    Assert-True ($o -match 'databases\s+: db1, db2, db3, db4, db5, app\s+\(S2 each\)' -and $o -notmatch 'Password=') 'parity dry run: 6 S2 databases, no password'
+}
+Assert-True ($dryPs -match 'test-azure-fast\.ps1 -Tier sqlserver' -and $dryPs -notmatch 'Service Bus namespace sb-mt-' -and $dryPs -match 'remove MCPTASKS_SERVICEBUS_NAMESPACE' -and $dryPs -notmatch 'QUEUE_PAIRS=') 'parity sqlserver: polling, no Service Bus, the broker variables removed'
+Assert-True ($dryPb -match 'test-azure-fast\.ps1 -Tier broker' -and $dryPb -match 'Service Bus namespace sb-mt-[0-9a-f]{16} of the sample server' -and $dryPb -match 'QUEUE_PAIRS=1,2,3,4' -and $dryPb -match 'GroupName g1 -NoBuild' -and $dryPb -match 'QUEUE_PAIRS=14,15,16' -and $dryPb -match 'wait 120 s') 'parity broker: Service Bus, the sample with the broker on its own namespace, disjoint pair sets, the role wait'
+Assert-Throws { & $parityScript -Tier broker -Location westeurope -BudgetUsd 1.00 -DryRun } 'above the budget' 'the parity run is refused above the budget'
+Assert-Throws { & $parityScript -Tier other -Location westeurope -DryRun } 'Invalid -Tier' 'an unknown parity setup is refused'
+$parityText = Read-Text 'eng/azure/Invoke-AzureParity.ps1'
+Assert-True ($parityText -match '(?s)finally \{.*?Stop-Process.*?Restore-EnvVars \$saved.*?Stop-AzureEnv\.ps1" -Name \$Name -Yes.*?Format-ParitySummary' -and $parityText -match '\$started = \$true' -and $parityText -notmatch 'Write-Host[^\r\n]*\$(secrets|vars)\b' -and $parityText -match "TestResults/azure-parity/") 'Invoke-AzureParity: group processes stopped, variables restored, teardown and summary in finally; values never printed; logs under TestResults (CLD-074, CLD-075)'
+$setupText4 = Read-Text 'deploy/azure/SETUP.md'
+Assert-True ($setupText4 -match '(?m)^## 24\. Parity run' -and $setupText4.Contains('2.6382') -and $setupText4.Contains('2.7192') -and $setupText4 -match 'MCPTASKS_SERVICEBUS_QUEUE_PAIRS' -and $setupText4 -match 'Invoke-AzureParity\.ps1' -and $setupText4 -match '\| 12 \|.*\| 24 \|') 'SETUP.md section 24 quotes the parity costs and variables; the checklist names it (CLD-075)'
+
 Write-Host '== no secrets or personal data in the files of this module (CLD-023)'
 $files = @()
 $files += Get-ChildItem (Join-Path $repo 'deploy/azure') -Recurse -File
@@ -825,7 +1005,9 @@ $patterns = [ordered]@{
 $hits = 0
 # Public, well-known built-in role definition IDs (not tenant values): the only GUIDs allowed in these files.
 $publicBuiltInRoleIds = @('e147488a-f6f5-4113-8e2d-b22465e65bf6',   # Key Vault Crypto Service Encryption User
-    '7f951dda-4ed3-4680-a7ca-43fe172d538d')                          # AcrPull (CLD-056)
+    '7f951dda-4ed3-4680-a7ca-43fe172d538d',                          # AcrPull (CLD-056)
+    '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39',                          # Azure Service Bus Data Sender (CLD-068)
+    '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0')                          # Azure Service Bus Data Receiver (CLD-068)
 foreach ($f in $files) {
     $t = [IO.File]::ReadAllText($f.FullName)
     foreach ($id in $publicBuiltInRoleIds) { $t = $t.Replace($id, '<built-in-role-id>') }
@@ -854,7 +1036,7 @@ if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
     Remove-Item 'function:az' -ErrorAction SilentlyContinue
     $azExe = (Get-Command az -CommandType Application | Select-Object -First 1).Source
     $azVer = (& $azExe bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
-    foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'foundation/budget.bicep') {
+    foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'modules/service-bus.bicep', 'foundation/budget.bicep') {
         $p = Join-Path $repo "deploy/azure/$b"
         # stdout and stderr are captured separately (stderr to a temp file), so a stderr notice cannot hide in the generated JSON
         $errFile = [System.IO.Path]::GetTempFileName()

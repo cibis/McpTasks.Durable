@@ -1,4 +1,4 @@
-# DORMANT until the template package is released. 1.0.0-preview.1 ships four packages and no template
+# DORMANT until the template package is released. The release ships five packages and no template
 # (McpTasks.Templates is IsPackable=false, REF-001 deferred). Nothing in the release path runs this script:
 # release.yml does not call it. It stays in the repository, and its helper self-tests run under the
 # "dormant: template package" section of Test-ReleaseScripts.ps1. Re-enable with the template package
@@ -8,7 +8,7 @@
 # user's own), generates a project from every template of the package, builds it, and removes everything.
 #
 #   powershell -File eng/release/Test-TemplatePackage.ps1 -PackageFolder <folder with the packed nupkg files>
-#   powershell -File eng/release/Test-TemplatePackage.ps1 -FromNuGet -Version 1.0.0-preview.1    # after publishing
+#   powershell -File eng/release/Test-TemplatePackage.ps1 -FromNuGet -Version 1.0.0-preview.2   # after publishing
 #
 # Local folder mode: the build restores McpTasks.* ONLY from a local feed made of the packed packages and every
 # other package from nuget.org (package source mapping), with an empty NuGet cache of its own, so nothing

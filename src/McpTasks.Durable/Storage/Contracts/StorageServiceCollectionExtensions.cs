@@ -11,7 +11,8 @@ internal static class StorageServiceCollectionExtensions
 {
     /// <summary>
     /// Registers <see cref="ITaskReader"/>, <see cref="ITaskStatements"/> and
-    /// <see cref="IControlStatements"/> as singletons. Calling again changes nothing.
+    /// <see cref="IControlStatements"/> as singletons. Calling again changes nothing. The statements
+    /// are the shared ones; statements registered before this call win.
     /// </summary>
     /// <remarks>
     /// <para>

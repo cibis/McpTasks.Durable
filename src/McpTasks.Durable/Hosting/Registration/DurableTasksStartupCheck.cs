@@ -13,7 +13,7 @@ namespace McpTasks.Durable.Hosting.Registration;
 /// and the provider's checks. They run in <see cref="StartingAsync"/>, which the host completes for
 /// every service before any <c>StartAsync</c>, so before the instance registers.
 /// </summary>
-/// <remarks>HST-014, HST-015, HST-022, HST-023</remarks>
+/// <remarks>HST-014, HST-015, HST-022, HST-023, HST-043, HST-044</remarks>
 internal sealed partial class DurableTasksStartupCheck(
     ITaskStorageProvider provider,
     IServiceProvider services,

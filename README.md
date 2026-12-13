@@ -1,9 +1,9 @@
 # McpTasks.Durable
 
 Durable [MCP Tasks](https://modelcontextprotocol.io) for .NET. A queue in your database
-(PostgreSQL or SQL Server) that every instance claims from, crash detection that fails lost
-work quickly and clearly, and cross-instance cancellation — with the database as the only
-dependency.
+(PostgreSQL or SQL Server) that every instance claims from, crash detection
+that fails lost work quickly and clearly, and cross-instance cancellation. The database is the only
+dependency. An optional signal broker (Azure Service Bus) replaces polling between instances.
 
 ## Why
 
@@ -127,8 +127,11 @@ add `-WithBoard` to the Inspector scripts (all local modes), or use `Start-Azure
 
 `deploy/azure/` (Bicep), `.github/workflows/` and `eng/azure/` hold everything to run the same two test
 tiers as locally, a fast one and a full one, against Azure SQL Database and Container Apps, with every
-resource created and removed by code and a cost guard of under 1 USD per full run. PostgreSQL is not
-part of the Azure runs, and Microsoft Entra ID is the only identity provider planned there (Keycloak is
+resource created and removed by code and a cost guard of under 1 USD per full run. One more tier, `broker` (the fast tier with the Azure Service Bus broker), runs
+with `.\eng\azure\Invoke-AzureTier.ps1 -Tier broker` from your own `az login`; the GitHub workflows do
+not run it. `.\eng\azure\Invoke-AzureParity.ps1 -Tier sqlserver|broker` runs the fast, full and Inspector
+stages end to end on Azure SQL, without and with the broker (each created and dropped in one command). PostgreSQL is not
+part of the Azure runs (PostgreSQL with the broker is tested locally), and Microsoft Entra ID is the only identity provider planned there (Keycloak is
 local only). The scripts are used by hand with your own Azure login; the GitHub Azure workflow is started by hand; its fast and full tiers have passed on a hosted runner.
 Developers can create and drop an
 on-demand Azure environment (an Azure SQL database for the SQL Server test suites, or with `-Profile hosting`
@@ -137,9 +140,11 @@ the sample server on Container Apps) with their own `az login`: `.\eng\azure\Sta
 [deploy/azure/SETUP.md](deploy/azure/SETUP.md).
 
 How the sample server runs in Azure: several Container Apps replicas of the same image behind one HTTPS
-ingress, all sharing one Azure SQL database, which is the only point of coordination.
+ingress, all sharing one Azure SQL database, which is the only point of coordination. An optional Azure
+Service Bus (broker mode) carries only wake-ups and signals between the instances, never task data; the database
+stays the only shared state.
 
-![The sample server on Azure Container Apps: two or more replicas behind one ingress, sharing one Azure SQL database](docs/images/azure-architecture.png)
+![The sample server on Azure Container Apps: two or more replicas behind one ingress, sharing one Azure SQL database, with an optional Azure Service Bus for signals](docs/images/azure-architecture.png)
 
 ## Packages
 
@@ -148,8 +153,9 @@ ingress, all sharing one Azure SQL database, which is the only point of coordina
 | `McpTasks.Durable` | Store, pipeline, admission, queue and claim, lifecycle loops, health checks, telemetry. No database driver. |
 | `McpTasks.Durable.PostgreSql` | PostgreSQL 14+ dialect, schema scripts, migration bundle. |
 | `McpTasks.Durable.SqlServer` | SQL Server 2019+ / Azure SQL dialect, schema scripts, migration bundle. |
+| `McpTasks.Durable.AzureServiceBus` | Signal broker on Azure Service Bus: work wake-ups, signals between instances, leader channel. |
 | `McpTasks.Conformance` | xUnit conformance suite for any `IMcpTaskStore`, with Testcontainers fixtures. |
-| `McpTasks.Templates` | `dotnet new mcp-tasks-server`. **Not in 1.0.0-preview.1**: the template content is not written yet; it follows in a later preview. |
+| `McpTasks.Templates` | `dotnet new mcp-tasks-server`. **Not in 1.0.0-preview.2**: the template content is not written yet; it follows in a later preview. |
 
 ## Client contract (short version)
 
@@ -164,7 +170,7 @@ ingress, all sharing one Azure SQL database, which is the only point of coordina
 
 | Path | What |
 |---|---|
-| `src/` | The four packages of 1.0.0-preview.1 and the template package (not released yet). |
+| `src/` | The five packages of 1.0.0-preview.2 and the template package (not released yet). |
 | `tests/` | Unit, provider and system (chaos + load) tests. Written from specs, not from source. |
 | `samples/`, `deploy/` | Sample servers (plain, authenticated), runtime board, Docker Compose, Azure (Bicep and scripts). |
 | `docs/` | Architecture, decisions, per-module specs, contracts. Start at [docs/README.md](docs/README.md). |

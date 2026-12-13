@@ -13,17 +13,32 @@ namespace McpTasks.Durable.PostgreSql.Tests.Schema;
 #endif
 
 /// <summary>A whole host, as the application login, against a real database.</summary>
+/// <remarks>
+/// In the SQL Server project, with <c>MCPTASKS_SERVICEBUS_NAMESPACE</c> set, the hosts run in broker mode
+/// with the real Service Bus broker (<c>ServiceBusQueuePairLease</c>).
+/// </remarks>
+#if SQLSERVER_TESTS
+public sealed class HostingStartupTests(TestServer server, ServiceBusQueuePairLease broker)
+    : IServerTests, IClassFixture<ServiceBusQueuePairLease>
+#else
 public sealed class HostingStartupTests(TestServer server) : IServerTests
+#endif
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static IHost BuildServer(string connectionString, Action<DurableTasksOptions>? configure = null)
+    private async Task<IHost> BuildServerAsync(string connectionString, Action<DurableTasksOptions>? configure = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {
             DisableDefaults = true,
             EnvironmentName = Environments.Development,
         });
+#if SQLSERVER_TESTS
+        await broker.RegisterAsync(builder.Services, Token);
+#else
+        _ = server;
+        await Task.CompletedTask;
+#endif
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.AddMcpServer().WithDurableTasks(options =>
         {
@@ -49,7 +64,7 @@ public sealed class HostingStartupTests(TestServer server) : IServerTests
             await server.CreateDatabaseAsync();
         }
 
-        using var host = BuildServer(database.App);
+        using var host = await BuildServerAsync(database.App);
 
         var exception = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Token));
 
@@ -63,7 +78,7 @@ public sealed class HostingStartupTests(TestServer server) : IServerTests
         var database = await server.CreateDatabaseAsync();
         await using var admin = await Probe.OpenAsync(database.Admin);
         await SetSchemaVersionAsync(admin, 0);
-        using var host = BuildServer(database.App);
+        using var host = await BuildServerAsync(database.App);
 
         var exception = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Token));
 
@@ -84,7 +99,7 @@ public sealed class HostingStartupTests(TestServer server) : IServerTests
             await SetSchemaVersionAsync(admin, 999);
         }
 
-        using var host = BuildServer(database.App);
+        using var host = await BuildServerAsync(database.App);
 
         await host.StartAsync(Token);
 
@@ -99,7 +114,7 @@ public sealed class HostingStartupTests(TestServer server) : IServerTests
     [Trait("Req", "HST-022")]
     public async Task Startup_UnreachableDatabase_Fails()
     {
-        using var host = BuildServer(Unreachable);
+        using var host = await BuildServerAsync(Unreachable);
 
         await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Token));
     }
@@ -110,7 +125,7 @@ public sealed class HostingStartupTests(TestServer server) : IServerTests
     {
         var database = await server.CreateDatabaseAsync();
         await using var admin = await Probe.OpenAsync(database.Admin);
-        using var host = BuildServer(database.App, options =>
+        using var host = await BuildServerAsync(database.App, options =>
         {
             options.InstanceLabels["pod"] = "pod-7";
             options.InstanceLabels["region"] = "north";

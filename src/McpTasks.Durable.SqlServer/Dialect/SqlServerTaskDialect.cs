@@ -38,7 +38,7 @@ internal sealed class SqlServerTaskDialect : ITaskDialect
             cancellationToken);
 
     /// <inheritdoc />
-    /// <remarks>STO-047, SQL-002</remarks>
+    /// <remarks>STO-047, SQL-002, SQL-017</remarks>
     public Task<ClaimResult> ClaimAsync(
         DbConnection connection,
         Guid instanceId,
@@ -90,7 +90,7 @@ internal sealed class SqlServerTaskDialect : ITaskDialect
             cancellationToken);
 
     /// <inheritdoc />
-    /// <remarks>STO-010, STO-011, STO-012, STO-013</remarks>
+    /// <remarks>STO-010, STO-011, STO-012, STO-013, SQL-017</remarks>
     public async Task<MoveOutcome> MoveAsync(
         DbConnection connection,
         MoveRequest request,
@@ -287,7 +287,7 @@ internal sealed class SqlServerTaskDialect : ITaskDialect
         ExecuteAsync(connection, SqlServerStatements.MarkDead, _ => { }, cancellationToken);
 
     /// <inheritdoc />
-    /// <remarks>STO-030, STO-034, STO-038, STO-050, SQL-009</remarks>
+    /// <remarks>STO-030, STO-034, STO-038, STO-050, SQL-009, SQL-017</remarks>
     public async Task<SweepResult> SweepOrphanedTasksAsync(
         DbConnection connection,
         ReaperMoveRequest request,
@@ -296,7 +296,7 @@ internal sealed class SqlServerTaskDialect : ITaskDialect
             .ConfigureAwait(false));
 
     /// <inheritdoc />
-    /// <remarks>STO-013, STO-034, STO-038, STO-050, SQL-009</remarks>
+    /// <remarks>STO-013, STO-034, STO-038, STO-050, SQL-009, SQL-017</remarks>
     public Task<IReadOnlyList<ReapedTask>> ExpireTasksAsync(
         DbConnection connection,
         ReaperMoveRequest request,
@@ -386,7 +386,10 @@ internal sealed class SqlServerTaskDialect : ITaskDialect
                 reader.GetString(4),
                 reader.GetMilliseconds(5)!.Value,
                 reader.GetMilliseconds(6),
-                reader.GetUtcTime(7)));
+                reader.GetUtcTime(7)))
+        {
+            InstanceId = reader.IsDBNull(8) ? null : reader.GetGuid(8),
+        };
 
     private static ActiveTaskSnapshot ReadActive(SqlDataReader reader) =>
         new(new ActiveTaskRow(

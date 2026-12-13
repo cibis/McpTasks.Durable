@@ -12,12 +12,16 @@ fails with a clear reason; it is never run a second time.
 
 ## Packages
 
+Five packages:
+
 | Package | Use |
 |---|---|
 | `McpTasks.Durable` | The library: store, protocol handling, queue and claim, lifecycle loops, health checks, telemetry. No database driver. |
 | `McpTasks.Durable.PostgreSql` | PostgreSQL 14+ provider. |
 | `McpTasks.Durable.SqlServer` | SQL Server 2019+ and Azure SQL Database provider. |
+| `McpTasks.Durable.AzureServiceBus` | Optional signal broker on Azure Service Bus Standard. It replaces polling between instances; register it with `AddMcpTasksAzureServiceBus(...)`. Works with either provider. |
 | `McpTasks.Conformance` | xUnit suite that checks any task store implementation. |
+
 A `dotnet new` template package (`McpTasks.Templates`) follows in a later preview.
 
 Install the library and one provider, for example
@@ -80,8 +84,16 @@ This is the trial setup. Before real users:
   needs a shared Data Protection key ring and one application name on every instance, or register your own
   `IMcpTaskRequestProtector`. Results, answers and status messages are never encrypted by the library.
 
-The repository, linked from this package's page, has the sample servers, the Docker Compose deployments, the
-guides (getting started, PostgreSQL, SQL Server, authentication, Data Protection) and the architecture.
+More is in the [repository](https://github.com/cibis/McpTasks.Durable/blob), not in the packages:
+
+- Guides: [getting started](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/getting-started.md), [PostgreSQL](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/postgresql.md),
+  [SQL Server](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/sqlserver.md), [signal broker](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/signal-broker.md),
+  [authentication](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/authentication.md) and [Data Protection](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/data-protection.md).
+- Sample servers ([plain](https://github.com/cibis/McpTasks.Durable/blob/main/samples/McpTasks.Sample.Server), [authenticated](https://github.com/cibis/McpTasks.Durable/blob/main/samples/McpTasks.Sample.Authenticated),
+  [runtime board](https://github.com/cibis/McpTasks.Durable/blob/main/samples/McpTasks.RuntimeBoard)) and the Docker Compose deployments.
+- Deploying to Azure: the Bicep files and scripts are in the repository only. Start with the
+  [Azure setup](https://github.com/cibis/McpTasks.Durable/blob/main/deploy/azure/SETUP.md).
+- The architecture and the specifications.
 
 ## Status
 

@@ -15,9 +15,10 @@ sub-folder per session where possible.
 
 ## Contracts
 - **Owns:** `Contracts/` — `IInstanceState`, `IAdmissionStatisticsSource`, `IDrainControl`,
-  `ITaskToolCatalog`, `AddMcpTasksControlPlane`.
-- **Uses:** Storage `ITaskDialect` (heartbeat, claim, poll, statistics, reaper steps) and
-  connection planes; Execution `ITaskExecutor`, `ICancellationRegistry`, `ISlotAccounting`;
+  `ITaskToolCatalog`, `ISignalPublisher`, `AddMcpTasksControlPlane`.
+- **Uses:** Storage `ITaskDialect` (heartbeat, claim, poll, statistics, reaper steps),
+  `IControlStatements` (registration, leader check, cleaner, scheduled-leader reads) and connection
+  planes; Hosting `IMcpTaskSignalBroker` (broker mode); Execution `ITaskExecutor`, `ICancellationRegistry`, `ISlotAccounting`;
   Telemetry names.
 
 ## Must never break
@@ -28,4 +29,7 @@ sub-folder per session where possible.
 - Reconcile only registry entries created before the poll started (CTL-021).
 
 ## Layout
-`Contracts/` · `Heartbeat/` · `InstanceLoop/` · `Leader/` · `Drain/`.
+`Contracts/` · `Heartbeat/` · `InstanceLoop/` (polling loop, shared steps, `IWorkCoordinator`) ·
+`Leader/` (5 s cycle of polling mode; `LeaderWorker.Scheduled.cs` = scheduled leader of broker
+mode, CTL-059…066, DD-15) · `Drain/` · `Broker/` (broker coordinator, signal publisher;
+CTL-051…055, CTL-067, CTL-068; DD-14). Polling idle back-off: CTL-069 (DD-15).

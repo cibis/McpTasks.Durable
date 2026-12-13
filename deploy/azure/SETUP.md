@@ -6,7 +6,9 @@ main path is the on-demand environment (section 20): one command creates it, one
 Verified against Azure with a developer's own login (Canada East): the on-demand environment (Start, Stop, Show), the
 image build in Azure Container Registry, the hosting profile, the key ring check, the Azure fast tier, the SQL Server
 provider groups, the system tests LT-L3 and CH-15, the Inspector run and the runtime board. The CI workflows under
-`.github/`: the workflows `pr`, `azure` (tiers fast and full) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed with the OIDC CI identity. 1.0.0-preview.1 is published to NuGet. Facts marked **(verify)** are unverified. Open issues: `docs/known-issues.md`.
+`.github/`: the workflows `pr`, `azure` (tiers fast and full) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed with the OIDC CI identity. 1.0.0-preview.1 is published to NuGet. The current version,
+1.0.0-preview.2, ships five packages (`McpTasks.Durable`, `.PostgreSql`, `.SqlServer`, `.AzureServiceBus`,
+`McpTasks.Conformance`); its release is not published yet. Facts marked **(verify)** are unverified. Open issues: `docs/known-issues.md`.
 Requirements: `docs/specs/cloud.md` (CLD-*).
 
 **This file is checked against the repository.** `powershell -File eng/azure/Test-SetupDocs.ps1` fails when a path,
@@ -31,6 +33,8 @@ Start from nothing and tick the boxes top to bottom. "Who" says which rights the
 | [ ] | 8 | **Optional: open the runtime board** (`-WithBoard`). You need: a `hosting` environment | Live view of replicas and tasks on your machine | 1 min | You | 22 |
 | [ ] | 9 | **Drop the environment and verify that nothing billable is left.** You need: step 6 | Nothing keeps billing | 5 to 30 min | The developer who created it | 20.6, 12 |
 | [ ] | 10 | **Read which tests are not automatic** and run them when your change needs them | No false sense of safety | 10 min | You | 21 |
+| [ ] | 11 | **When your change touches the signal broker, the storage contract or the control plane: run the `broker` tier** (`Invoke-AzureTier.ps1`, created and dropped in one command). You need: step 4 plus the provider `Microsoft.ServiceBus` | The Service Bus broker is tested only in Azure | 15 to 45 min | Contributor and the right to create role assignments | 23 |
+| [ ] | 12 | **Optional, before a release or after a broad change: the parity run, once per setup** (`Invoke-AzureParity.ps1 -Tier sqlserver`, then `-Tier broker`; each created and dropped in one command). You need: step 4, Node and the installed inspector tools; for `broker` also the rights of step 11 | The same fast, full and inspector stages on Azure SQL with and without the broker, side by side | about 1.5 to 2.5 h each | Contributor; `broker` also the right to create role assignments | 24 |
 
 Troubleshooting is section 16 (general) and section 20.8 (the on-demand environment).
 
@@ -49,6 +53,7 @@ Troubleshooting is section 16 (general) and section 20.8 (the on-demand environm
 | Credentials: none stored in files | `eng/Test-NoSecrets.ps1`, `.githooks/pre-commit`, `.gitleaks.toml`, `.gitignore` rules | Section 19: enable the git hook, keep real values in gitignored files or a credential store, rotate on any leak |
 | This document stays true | `eng/azure/Test-SetupDocs.ps1` (CLD-053) | Nothing; when it fails, fix this file |
 | Tests that are not automatic | Nothing | Section 21 lists them with the local commands |
+| **Broker tier** (opt-in, off in every other path): a Standard Service Bus namespace with its data roles, the test runs, the teardown | `deploy/azure/modules/service-bus.bicep`, `eng/azure/Invoke-AzureTier.ps1`, `eng/test-azure-fast.ps1 -Tier broker` | Register the provider, hold the rights, run the tier by hand (section 23) |
 
 ## 2. Before you use Azure: the test contracts and the local checks
 
@@ -92,18 +97,20 @@ Do these first, in this order; they cost nothing.
    ```powershell
    az login
    az account set --subscription <subscription-id>
-   foreach ($ns in 'Microsoft.App','Microsoft.Sql','Microsoft.OperationalInsights','Microsoft.Consumption','Microsoft.KeyVault','Microsoft.ManagedIdentity','Microsoft.ContainerRegistry') { az provider register --namespace $ns }
+   foreach ($ns in 'Microsoft.App','Microsoft.Sql','Microsoft.OperationalInsights','Microsoft.Consumption','Microsoft.KeyVault','Microsoft.ManagedIdentity','Microsoft.ContainerRegistry','Microsoft.ServiceBus') { az provider register --namespace $ns }
    az provider show --namespace Microsoft.App --query registrationState --output tsv   # Registered
    ```
    <!-- drift:providers:end -->
    `Microsoft.Resources` and `Microsoft.Authorization` are built in: nothing to register. Registration is
    asynchronous: wait until `az provider show --namespace <name> --query registrationState --output tsv` says
    `Registered`. The `database` profile needs only `Microsoft.Sql`; `Microsoft.Consumption` is for the budget
-   (section 9); `Microsoft.ContainerRegistry` is used only when the sample image is built in Azure (section 20).
+   (section 9); `Microsoft.ContainerRegistry` is used only when the sample image is built in Azure (section 20);
+   `Microsoft.ServiceBus` only by the broker tier (section 23).
 4. **Tools** on your machine: Azure CLI 2.60 or later with Bicep (`az bicep install`) **(verify the minimum)**,
    PowerShell 5.1 or 7, the .NET SDK from `global.json`, Docker (for the local tests).
 5. **Rights.** **Contributor** on the subscription is enough for the `database` profile. The `hosting` profile
-   also creates role assignments, which needs for example **Owner** or **User Access Administrator** (section 20.2).
+   also creates role assignments, which needs for example **Owner** or **User Access Administrator** (section 20.2);
+   so does `-WithServiceBus` (the Service Bus data roles are Azure role assignments, section 23).
 
 ## 9. The budget
 
@@ -789,11 +796,11 @@ working rules. The short subset is `eng/test-fast.ps1`.
 | **The Keycloak part and the slow test of the authenticated sample tests**, `tests/McpTasks.AuthenticatedSample.Tests`: 20 Keycloak tests (three login and key-rotation classes) and the 8 minute test marked `Slow=true`, out of 115 tests. The other 95 (rejection cases, owner isolation, real signed tokens from a local issuer) are in the short subset | Too slow for the short subset | 2 to 4 minutes for the Keycloak part (the 95 local-issuer tests take about 90 s of the short subset's about 395 s) plus the build, and about 8 more minutes for the slow test; needs Docker (PostgreSQL and Keycloak containers) | Everything (full run): `dotnet test --project tests/McpTasks.AuthenticatedSample.Tests`; the short subset part alone is in `eng/test-fast.ps1` (`--filter-not-trait "Realm=Keycloak" --filter-not-trait "Slow=true"`) |
 | **The SQL Server tests that need their own server** (`[Trait("Server","Own")]`): six test files (`ConnectionTests`, `DiagnosticsTests`, `GuardrailTests`, `MigrationTests`, `OldestVersionAndRegistrationTests` and `RoleTests`, whole classes or single methods). They need `sa`, `CREATE DATABASE`, a second server or a TCP forwarder, which Azure SQL Database does not give | `azure-groups.json` excludes them (`ownServer` for the two whole classes, `--filter-not-trait "Server=Own"` for the methods): they never run in Azure | Container mode, a few minutes; Docker | `dotnet test --project tests/McpTasks.Durable.SqlServer.Tests --filter-trait "Server=Own"` (with `MCPTASKS_SQLSERVER_CONNECTION` unset) |
 | **The external-mode run of the other SQL Server provider classes** | Needs a database in Azure | Per group about 2 minutes | Section 20.4; `tests/CLAUDE.md`, "SQL Server provider tests against one external database" |
-| **The system scenarios** on the Compose target: all of them on both providers, among them CH-03, CH-04, CH-06 and LT-L2 (stop a replica, crash, pause, database outage, failover, CPU limit), which Azure **does not prove** (CLD-028; only LT-L3 and CH-15 run there, section 20.4) | Long; Azure has no kill, pause, outage or CPU-limit driver | Well over an hour for all of them on both providers; Docker; the SQL Server image is about 1.7 GB | `dotnet test --project tests/McpTasks.SystemTests --filter-trait "Scenario=CH-03"` (see `tests/McpTasks.SystemTests/CLAUDE.md` and its README) |
+| **The system scenarios** on the Compose target: all of them on PostgreSQL and SQL Server, among them CH-03, CH-04, CH-06 and LT-L2 (stop a replica, crash, pause, database outage, failover, CPU limit), which Azure **does not prove** (CLD-028; only LT-L3 and CH-15 run there, section 20.4) | Long; Azure has no kill, pause, outage or CPU-limit driver | Well over an hour for all of them on both providers; Docker; the SQL Server image is about 1.7 GB | `dotnet test --project tests/McpTasks.SystemTests --filter-trait "Scenario=CH-03"` (see `tests/McpTasks.SystemTests/CLAUDE.md` and its README) |
 | **The Keycloak Compose profile `auth`** (a real identity provider for the authenticated sample) | Local only; not part of Azure; **the authenticated sample is not deployed by the Azure environment** (the Azure sample is `McpTasks.Sample.Server`, no authentication, locked to your IP) | About 1 minute to start after the first image pull | `docker compose -p mcptasks-auth --profile auth up --wait` in `deploy/compose` and `down --volumes --remove-orphans` afterwards (`deploy/compose/README.md`) |
 | **The MCP Inspector end-to-end tests** | Optional by design; need Windows, Node, Chrome and visible windows. The tools also run against an Azure environment (`-Target azure`): no scale-in scenario there; the restart scenario is timed at grace + 240 s | Minutes, interactive | `eng/inspector-e2e/README.md` (never run unasked) |
 | **The runtime board** (`samples/McpTasks.RuntimeBoard`) | A local dev tool (PostgreSQL or SQL Server), not in the solution; against an Azure environment it runs on your machine (section 22) | Seconds | `docker compose --profile postgres --profile board-postgres up --build --wait` in `deploy/compose` (`samples/McpTasks.RuntimeBoard/README.md`) |
-| **PostgreSQL in Azure** | Not used: there is no PostgreSQL step in the Azure tiers | n/a | The local provider tests; `eng/test-fast.ps1` runs them |
+| **PostgreSQL in Azure** | Not used: there is no PostgreSQL step in the Azure tiers; PostgreSQL with the signal broker is tested locally only, never on Azure | n/a | The local provider tests; `eng/test-fast.ps1` runs them |
 | **The sample server's Key Vault settings outside Azure** (`Sample__DataProtection__KeyVaultKeyId`, `Sample__DataProtection__ManagedIdentityClientId`) | Only the Azure deployments set them: the key ring there is always wrapped (section 19). Compose and a local sample leave them unset, and the key ring in the task database is then stored unencrypted (the server logs a warning outside Development) | n/a | `samples/McpTasks.Sample.Server/README.md`; with your own `az login` the sample can wrap with a vault you own |
 
 ## 22. Runtime board against the environment
@@ -844,3 +851,250 @@ Replicas as lanes (leader marked, dead and drained ones greyed for ten minutes),
 - The contained user connects with `Server=<server>.database.windows.net;Database=app;User Id=mcptasks_board`, and the board shows the replicas by name.
 - Reading `request` or `result` fails with error 230; writes fail with error 229.
 - After `Stop-AzureEnv.ps1` there is no `dotnet` process of the board and `.secrets/board-<name>/` is gone.
+
+## 23. Broker tier (Azure only)
+
+Requirements: `docs/specs/cloud.md` CLD-067 to CLD-072. **Nothing of this section has run against Azure yet: every
+step is (verify).** The templates build and lint offline, and the scripts pass their dry runs and self-tests
+(`Test-AzureScripts.ps1`). No GitHub workflow runs this tier: you start it by hand with your own `az login`.
+
+The Service Bus signal broker (`src/McpTasks.Durable.AzureServiceBus`) has no local run: no emulator, no container. Its
+test project (`McpTasks.Durable.AzureServiceBus.Tests` under `tests/`, written by the `tests` module) runs only against
+this resource. Every other path (the CI tiers, `Start-AzureEnv.ps1` without `-WithServiceBus`) creates no namespace:
+it is an opt-in parameter of `deploy/azure/main.bicep`, off by default.
+
+The stores are PostgreSQL and SQL Server (and Azure SQL); the signal broker is optional with both (DD-14). With a broker
+the instances run in broker mode (work wake-ups and targeted signals instead of polling, the leader on a schedule);
+without one they run in polling mode with the idle back-off (DD-15). In Azure this tier covers Azure SQL with the
+broker; Azure SQL in polling mode is the Azure fast and full tiers; PostgreSQL (also with the broker) is tested locally
+only.
+
+### 23.1 What the template creates
+
+| | Service Bus (`deploy/azure/modules/service-bus.bicep`, `deployServiceBus`) |
+|---|---|
+| Resource | Namespace `sb-mt-<16 hex>` (named from a hash of the run ID), **Standard**, **local (SAS) auth off** |
+| Content | Queues `work` (no sessions, message TTL 10 min) and `signals` (sessions on, including the fixed session `leader`; message TTL 15 min), both lock 30 s, max delivery count 10, no dead-lettering on expiry, no duplicate detection (SBR-008). Besides them, the tests' namespace has the numbered pairs `work-1`/`signals-1` ... `work-16`/`signals-16` with exactly the same settings, one pair per test deployment in broker mode (CLD-073, section 24); the sample server's own namespace has only `work` and `signals` |
+| Data access | Azure roles **Azure Service Bus Data Sender** and **Azure Service Bus Data Receiver** at the namespace, for you. With `hosting` the sample server gets a **second namespace of its own** (`appServiceBusName`, the same queues, the roles for the managed identity only): the Service Bus tests need exclusive use of the `leader` session, so they never share a namespace with a running server |
+| Rights to create it | Contributor **and** Owner, User Access Administrator or Role Based Access Control Administrator (Azure role assignments) |
+| List price (US East, `deploy/azure/prices.json`, **verify for your region**) | 0.0135 USD per hour of each namespace, per started hour (two with `hosting`); 13 million operations a month are included (a run stays far below) |
+| Not included | No Premium features, no private endpoint |
+
+The namespaces are in the run's resource group, carry the four tags and are deleted with it: `Stop-AzureEnv.ps1` and
+`Invoke-AzureDown.ps1` need no extra step, and Service Bus does not soft-delete.
+
+### 23.2 Run the tier (one command: create, test, always drop)
+
+```powershell
+az login
+$env:MCPTASKS_AZURE_LOCATION = '<region>'
+.\eng\azure\Invoke-AzureTier.ps1 -Tier broker -DryRun         # prints every step and az command, creates nothing
+.\eng\azure\Invoke-AzureTier.ps1 -Tier broker                 # fast subset on Azure SQL with Service Bus + broker tests
+.\eng\azure\Invoke-AzureTier.ps1 -Tier broker -WithSample     # also: the sample server with the broker on becomes ready
+.\eng\azure\Invoke-AzureTier.ps1 -Tier broker -SystemTests -BudgetUsd 1.60   # also the Azure system scenarios
+```
+
+PostgreSQL never runs in Azure: this tier has no PostgreSQL step. The `sqlserver` tier of
+`eng/test-azure-fast.ps1` (the Azure fast tier, section 20.4) is unchanged.
+
+**Never run two of these test steps at the same time, and never against the namespace of a running server.** The
+Service Bus tests need exclusive use of the namespace's `leader` session.
+`eng/test-azure-fast.ps1` runs its steps one after the other; do not start two copies of the tier against
+the same environment, and never set `MCPTASKS_SERVICEBUS_NAMESPACE` to `serviceBus.appNamespace` (the sample server's
+own namespace in the secrets file of a `hosting` environment).
+
+What `Invoke-AzureTier.ps1` does, in order:
+
+1. Prints the list-price estimate of one run and **refuses to create anything above `-BudgetUsd`** (default 1.00).
+2. Calls `Start-AzureEnv.ps1` with a fresh environment name `t-broker-<6 random characters>` (or `-Name`), expiry 3 h:
+   profile `database`, one S2 database (like the Azure fast tier), `-WithServiceBus`. With `-WithSample` (or
+   `-SystemTests`) profile `hosting` instead: the sample server runs on SQL Server **with the broker on**, on its own
+   namespace, and Start waits until its `/health/ready` answers 200 (`-Image` or the build in Azure, section 20.11).
+   Start shows the plan and asks `Create? (y/N)` unless `-Yes`.
+3. Waits `-RoleWaitSeconds` (default 120): a new data role can take minutes to apply **(verify the time)**.
+4. Reads the secrets file and sets, in its own process only (your values are restored afterwards; nothing secret is
+   printed), the variables of 23.3, then runs `eng/test-azure-fast.ps1 -Tier broker`: the fast subset against Azure
+   SQL (core unit tests, SQL Server conformance) with the namespace set, the SQL Server provider tests tagged
+   `Broker=Real` (two instances through the real Service Bus, `Server=Own` excluded) and
+   `McpTasks.Durable.AzureServiceBus.Tests` with `--filter-trait "Category=Azure"` and the authenticated sample tests
+   with `Broker=Real` (23.6), one after the other.
+   With `-SystemTests` also `dotnet test --project tests/McpTasks.SystemTests --filter-trait "Category=System"`
+   against the sample server (what that proves and does not prove: section 20.4, CLD-028).
+5. **Always** runs `Stop-AzureEnv.ps1 -Name <environment> -Yes` (also after a failed or cancelled step): delete the
+   group, purge the vault, delete the deployment record, verify that nothing is left. Exit 0 only when the tests passed
+   **and** nothing is left; otherwise it prints the Stop command to finish by hand.
+
+Other parameters: `-Location`, `-Subscription`, `-DataPrincipalId <your object id>` (when Microsoft Graph cannot be
+read; `az ad signed-in-user show --query id --output tsv`), `-Image` (with `-WithSample`), `-Yes`, `-DryRun`.
+
+| Tier | Creates | Runs | Estimate of one run (list prices) | Time |
+|---|---|---|---|---|
+| `broker` | SQL server, one S2 database, Service Bus namespace | fast subset on Azure SQL, SQL Server `Broker=Real` tests, `McpTasks.Durable.AzureServiceBus.Tests`, authenticated sample `Broker=Real` tests | **0.1143 USD** (S2 hour 0.1008 + Service Bus hour 0.0135) | about 17 to 27 min **(verify)** |
+| `broker -WithSample` | `hosting` environment (S2 databases `db1` and `app`, image built in Azure), two Service Bus namespaces (the tests' and the server's own) | the same, and the sample server with the broker becomes ready | **0.6359 USD** for one hour (two S2 databases 0.2016, sample server 0.108, environment 0.10, registry day 0.167, Key Vault 0.03, two namespaces 0.027, migrate job) | about 25 to 45 min **(verify)** |
+| `broker -SystemTests` | the same as `-WithSample` | plus LT-L3 and CH-15 against the sample with the broker | **1.5092 USD** for three hours: above the default budget, so pass `-BudgetUsd 1.60` deliberately | about 2 to 3 h |
+
+### 23.3 The variables the tests read
+
+| Variable | Tier | Value (not a secret unless said) |
+|---|---|---|
+| `MCPTASKS_SERVICEBUS_NAMESPACE` | broker | Fully qualified namespace of the **tests** (`serviceBus.namespace` in the secrets file), `<namespace>.servicebus.windows.net`; never the namespace of a running server |
+| `MCPTASKS_SQLSERVER_CONNECTION` | broker | Connection string of database `db1` (**secret**: the SQL password): the fast subset and the `Broker=Real` tests run on it, as in the Azure fast tier; the system step gets the database `app` instead (CLD-025) |
+
+The tests sign in with **your `az login`** (Azure CLI credential): there is no key and no connection string for
+Service Bus, because local auth is off.
+
+### 23.4 Use your own environment instead
+
+`Start-AzureEnv.ps1` takes the same switch, so you can keep an environment and run the tests repeatedly:
+
+```powershell
+.\eng\azure\Start-AzureEnv.ps1 -Name dev1 -WithServiceBus                      # database profile + Service Bus
+# the end of Start prints the load lines, for example:
+$env:MCPTASKS_SERVICEBUS_NAMESPACE = (Get-Content -Raw -LiteralPath '<repo>\.secrets\azure-env-dev1.json' | ConvertFrom-Json).serviceBus.namespace
+$env:MCPTASKS_SQLSERVER_CONNECTION = (Get-Content -Raw -LiteralPath '<repo>\.secrets\azure-env-dev1.json' | ConvertFrom-Json).databases[0].connectionString
+.\eng\test-azure-fast.ps1 -Tier broker
+.\eng\azure\Stop-AzureEnv.ps1 -Name dev1
+```
+
+| Switch of Start | Effect |
+|---|---|
+| `-WithServiceBus` | The Service Bus namespace of the tests with both queues and the data roles for you; provider `Microsoft.ServiceBus` is checked; tag `env-servicebus=on`. With `hosting` the sample server **runs with the broker** on a second namespace of its own (roles for the managed identity; `serviceBus.appNamespace` in the secrets file) |
+| `-DataPrincipalId` | Your object id, when Start cannot read it from Microsoft Graph |
+
+Hourly estimates (list prices): `-WithServiceBus` adds 0.0135 USD per hour to the `database` profile (0.0538 USD per
+hour, 0.4306 USD for 8 h), with `hosting` 0.027 USD per hour (two namespaces).
+
+**The settings of the sample server** (CLD-069), on the app and the `migrate` job: `Tasks__Provider` `sqlserver` and
+`ConnectionStrings__Tasks` as always (`ConnectionStrings__TasksControl` is never set); with Service Bus
+`ServiceBus__Namespace` (set = broker on) and `Sample__ManagedIdentityClientId` (the same managed identity as
+`Sample__DataProtection__ManagedIdentityClientId`). The key ring stays in the SQL database, wrapped with the Key Vault
+key. The server with the broker has not run in Azure **(verify)**.
+
+### 23.5 Troubleshooting
+
+| Message or symptom | Cause | Do |
+|---|---|---|
+| `Could not read your object id from Microsoft Graph` | Your tenant blocks Graph reads for your account | Pass `-DataPrincipalId <object id>` (from the portal, Microsoft Entra ID, your user) |
+| `AuthorizationFailed ... roleAssignments/write` with `-WithServiceBus` | Contributor alone cannot write Azure role assignments | Ask for User Access Administrator or Role Based Access Control Administrator |
+| `Unauthorized` from Service Bus in the first test | The new data role has not reached the data plane yet | Run again with a larger `-RoleWaitSeconds` (for example 600) |
+| `MCPTASKS_SERVICEBUS_NAMESPACE is not set` from `test-azure-fast.ps1` | The variable was not loaded | Use the load lines of 23.4, or `Invoke-AzureTier.ps1` |
+| `... does not exist yet` from `test-azure-fast.ps1` | The test project has not been written yet | Nothing to run until the `tests` module adds it |
+| The teardown reports leftovers | A deletion was still running | `.\eng\azure\Stop-AzureEnv.ps1 -Name <environment>` again; section 12 |
+
+### 23.6 The authenticated sample in broker mode (last step of the tier)
+
+`test-azure-fast.ps1 -Tier broker` ends with `tests/McpTasks.AuthenticatedSample.Tests` and
+`--filter-trait "Broker=Real"` (CLD-076): two instances of the authenticated sample inside the test process, against the
+real Service Bus and Azure SQL (about 49 tests; no Docker, no child process). It runs in **its own process**, after the
+other steps, so nothing else uses the namespace's `leader` session or the database at that moment.
+
+- **Database:** the same `db1` as the other steps. The test project resets it itself (drops every object and user schema),
+  runs the sample's `migrate` and serves with its own contained user; it creates and drops no database. It is not a
+  seventh database of a parity run.
+- **Queue pair:** exactly one number from the pair set of that process. The step takes the first number of
+  `MCPTASKS_SERVICEBUS_QUEUE_PAIRS` (the parity runner's fast stage: pair 1 of `1,2,3,4`); without the variable (the
+  `Invoke-AzureTier.ps1` run) it uses the pair `work` and `signals`. The tests drain the pair when they finish. Your
+  value of the variable is restored afterwards.
+- **Rights:** the Data Sender and Data Receiver roles of the tier are enough (send, receive, sessions; the same identity
+  already drains the pairs in the other steps); no Data Owner and no management right is needed **(verify on the first run)**.
+  The tests use your `az login` (also for the drain).
+- **Time:** about 1 to 2 minutes more; the estimates of 23.2 and 24.5 do not change (they count started hours).
+- A failure in this step fails the tier like any other step.
+
+## 24. Parity run: the same tests with and without the broker (Azure only)
+
+Requirements: `docs/specs/cloud.md` CLD-073 to CLD-075. **Nothing of this section has run against Azure yet: every
+step is (verify).** The script passes its dry runs and self-tests (`Test-AzureScripts.ps1`); no GitHub workflow runs it.
+
+Two setups, the **same three stages**, so that their results can be compared side by side:
+
+| Setup | Store | Instances the tests start | Sample server (inspector stage) |
+|---|---|---|---|
+| `sqlserver` | Azure SQL | polling mode (no broker) | polling |
+| `broker` | Azure SQL | broker mode: the real Service Bus broker (the fixtures register it when `MCPTASKS_SERVICEBUS_NAMESPACE` is set) | with the broker on, on its own namespace |
+
+### 24.1 Run it (one command per setup: create, test, always drop)
+
+```powershell
+az login
+$env:MCPTASKS_AZURE_LOCATION = '<region>'
+.\eng\azure\Invoke-AzureParity.ps1 -Tier sqlserver -DryRun   # prints every step and az command, creates nothing
+.\eng\azure\Invoke-AzureParity.ps1 -Tier broker -DryRun
+.\eng\azure\Invoke-AzureParity.ps1 -Tier sqlserver           # setup A
+.\eng\azure\Invoke-AzureParity.ps1 -Tier broker              # setup B
+```
+
+Run the two setups one after the other, not at the same time: each needs the processes, the network and the browser
+windows of your machine, and the inspector stage restarts the sample server.
+
+Before you start, once: Node.js and the inspector tools (`eng/inspector-e2e/Install-InspectorE2E.ps1`, see
+`eng/inspector-e2e/README.md`), Chrome, the Azure CLI extension `containerapp` (`az extension add --name containerapp`),
+and a desktop session that stays awake for about 2.5 hours (the inspector opens visible browser windows). For `broker`
+also the rights of section 23 (role assignments) and the provider `Microsoft.ServiceBus`.
+
+### 24.2 What it does, in order
+
+1. Prints the environment, the list-price estimate of one run (three started hours) and the stages, and **refuses to
+   create anything above `-BudgetUsd`** (default 3.00). Without Node or the installed inspector tools it stops before
+   anything is created.
+2. Calls `Start-AzureEnv.ps1` with a fresh environment name (`p-sql-<6 random>` or `p-sb-<6 random>`, or `-Name`),
+   expiry 4 h: profile `hosting`, five S2 test databases `db1` to `db5` plus `app` (6 databases, the maximum), the image
+   built in Azure (or `-Image`); for `broker` also `-WithServiceBus`. Start shows the plan and asks `Create? (y/N)` unless
+   `-Yes`, and waits until the sample's `/health/ready` answers 200.
+3. `broker` only: waits `-RoleWaitSeconds` (default 120) for the new data roles **(verify the time)**.
+4. **Stage 1, fast:** `eng/test-azure-fast.ps1 -Tier <setup>` on `db1` (the core unit tests and the SQL Server
+   conformance suite; `broker` also the `Broker=Real` tests, `McpTasks.Durable.AzureServiceBus.Tests` and the authenticated sample tests, section 23).
+5. **Stage 2, full:** `eng/azure/Invoke-AzureFullGroup.ps1 -GroupName <g> -NoBuild` for every group of
+   `tests/McpTasks.Durable.SqlServer.Tests/azure-groups.json` (g1 to g4), **in parallel** like the `azure-full` jobs,
+   each in its own process on its own database (`db2` to `db5`). A group that still runs after `-FullTimeoutMinutes`
+   (default 90) is stopped and fails the stage.
+6. **Stage 3, inspector:** `eng/inspector-e2e/Start-InspectorEnv.ps1 -Mode auto -Target azure -AzureEnv <environment>`
+   with the failure scenario `restart` (revision restart), against the sample server. It reads the environment from the
+   secrets file; nothing in it depends on the broker.
+7. **Always**, also after a failed stage or Ctrl+C: stops any group process that still runs, restores your variables,
+   runs `Stop-AzureEnv.ps1 -Name <environment> -Yes` (delete the group, purge the vault, delete the deployment record,
+   verify that nothing is left) and prints the summary.
+
+The run **stops at the first failed stage** (the later stages are reported as `skipped`). Exit 0 only when every stage
+passed **and** nothing is left; otherwise it prints the Stop command to finish by hand.
+
+Other parameters: `-Location`, `-Subscription`, `-Name`, `-Image`, `-DataPrincipalId <your object id>`, `-Yes`, `-DryRun`.
+
+### 24.3 The variables of each test process
+
+| Variable | Setup | Value |
+|---|---|---|
+| `MCPTASKS_SQLSERVER_CONNECTION` | both | Stage 1: `db1`; group `g<n>`: `db<n+1>` (**secret**: the SQL password; read from the secrets file into the process environment only, never printed) |
+| `MCPTASKS_SERVICEBUS_NAMESPACE` | `broker` | The **tests'** namespace (`serviceBus.namespace`), never the sample server's own. In `sqlserver` the variable is **removed** from the test processes, so a value in your shell cannot switch a polling run into broker mode |
+| `MCPTASKS_SERVICEBUS_QUEUE_PAIRS` | `broker` | A comma-separated set of queue pair numbers, disjoint for every process of the run: stage 1 `1,2,3,4`, `g1` `5,6,7`, `g2` `8,9,10`, `g3` `11,12,13`, `g4` `14,15,16`. A test process gives each concurrent broker deployment one pair (`work-<n>`, `signals-<n>`) of its set; the tests module owns how. `work` and `signals` stay for the `Broker=Real` and Service Bus tests, which run alone. Removed in `sqlserver` |
+
+### 24.4 Logs and the summary
+
+Everything goes to `TestResults/azure-parity/<environment>-<time>/` (gitignored): `fast.log`, `full-g1.log` to
+`full-g4.log` (each with `.err`), `inspector.log` and `summary.txt`. The inspector's own report stays in
+`eng/inspector-e2e/reports/<time>/` (`report.html`, `results.json`); the summary names it. The summary has one line per
+stage: `passed`, `FAILED` or `skipped`, the seconds, the counts (tests: total, failed, succeeded, skipped, summed from
+the test summaries of the log; inspector: passed and failed checks) and the log paths, then the teardown result.
+
+### 24.5 Cost
+
+| Setup | Creates | Estimate of one run (list prices, three started hours) |
+|---|---|---|
+| `sqlserver` | SQL server, six S2 databases, Container Apps environment, sample server (2 replicas), migrate job, Key Vault, registry | **2.6382 USD** (six S2 databases 1.815, sample server 0.324, environment 0.30, registry day 0.167, Key Vault 0.03, migrate job 0.0022) |
+| `broker` | the same and two Service Bus namespaces (the tests' and the sample server's own) | **2.7192 USD** (the same plus two namespaces for three hours, 0.081) |
+
+The expected time is about 1.5 to 2.5 hours **(verify)**: Start with the image build about 15 to 25 min, stage 1 about
+15 to 25 min, stage 2 about 15 to 30 min, stage 3 about 10 to 20 min with the restart scenario, the teardown about 10 to
+20 min. Billing is per started hour, so the estimate counts three hours; the default budget of 3.00 USD fits both setups.
+A run that takes longer bills more: watch the summary times, and keep the budget alert of section 9.
+
+### 24.6 Troubleshooting
+
+| Message or symptom | Cause | Do |
+|---|---|---|
+| `Prerequisites of the inspector stage not met` | Node is not on the PATH, or the inspector tools are not installed | Install Node, run `eng/inspector-e2e/Install-InspectorE2E.ps1` |
+| `The estimate is above the budget` | Prices or `-BudgetUsd` changed | Re-check `deploy/azure/prices.json` for your region; raise `-BudgetUsd` deliberately |
+| Stage 3 fails at once with `The Azure CLI extension "containerapp" is missing` or `/health/ready ... answered 403` | Extension missing, or your public address changed after Start | `eng/inspector-e2e/README.md`, "Troubleshooting (Azure)" |
+| `Stage full failed (groups ...)` | One or more groups failed or ran past `-FullTimeoutMinutes` | Read `full-<group>.log` and `.err`; rerun one group against your own environment (section 20.4) |
+| Broker counts equal the polling counts but nothing ran in broker mode | The test fixtures do not read `MCPTASKS_SERVICEBUS_NAMESPACE` or `MCPTASKS_SERVICEBUS_QUEUE_PAIRS` yet | That is the `tests` and `conformance` modules' part of the contract; until it is in, `broker` runs the same tests in polling mode plus the broker tests |
+| The teardown reports leftovers | A deletion was still running | `.\eng\azure\Stop-AzureEnv.ps1 -Name <environment>` again; section 12 |

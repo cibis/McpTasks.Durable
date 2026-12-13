@@ -1,9 +1,11 @@
 # 4 Architecture overview
 
 The library is a NuGet package that plugs into the user's own MCP server. Tools run inside the
-user's process, on whichever instance claims them. The only shared component is the database
-(PostgreSQL or SQL Server). **Instances never talk to each other**; all coordination goes through
-the queue, conditional writes and owner-scoped polling.
+user's process, on whichever instance claims them. The shared component is the database
+(PostgreSQL or SQL Server). In polling mode **instances never talk to each other**; all coordination
+goes through the queue, conditional writes and owner-scoped polling. In broker mode (optional) a signal broker carries work wake-ups, cancel, answer and end signals and the
+leader channel instead of the polling, and the leader runs on timers instead of a 5 s cycle (DD-14, DD-15). The
+database stays the only source of truth: every guarantee is a conditional write, and the broker only says when to look.
 
 ```
 MCP clients ── tools/call · tasks/get · tasks/update · tasks/cancel
@@ -18,7 +20,7 @@ Instance A … N (same binary, same configuration)
  │   per-owner rate limit, pollInterval        │
  │   Executor + cancellation registry          │
       │
-PostgreSQL or SQL Server — the only source of truth
+PostgreSQL or SQL Server — the only source of truth (signal broker optional: wake-ups and signals only)
    operational: instances · active_tasks · input_requests   ──atomic move──►   finished_tasks
 ```
 

@@ -1,9 +1,9 @@
 <Project>
 
-  <!-- The provider packages use internals of the core package, so a provider package must install
-       only with the core version it was built with: its dependency is the exact range [x]. -->
+  <!-- The provider and broker packages are built with the core package of the same version, so each must install
+       only with that core version: its dependency is the exact range [x]. -->
   <Target Name="McpTasksExactCoreDependency" AfterTargets="_GetProjectReferenceVersions"
-          Condition="'$(PackageId)' == 'McpTasks.Durable.PostgreSql' Or '$(PackageId)' == 'McpTasks.Durable.SqlServer'">
+          Condition="'$(PackageId)' == 'McpTasks.Durable.PostgreSql' Or '$(PackageId)' == 'McpTasks.Durable.SqlServer' Or '$(PackageId)' == 'McpTasks.Durable.AzureServiceBus'">
     <ItemGroup>
       <_ProjectReferencesWithVersions Condition="'%(Filename)' == 'McpTasks.Durable'">
         <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>

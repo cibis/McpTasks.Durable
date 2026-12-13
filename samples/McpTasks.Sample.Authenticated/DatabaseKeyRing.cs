@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Xml.Linq;
-using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Data.SqlClient;
 using Npgsql;
 
@@ -12,7 +11,7 @@ namespace McpTasks.Sample.Authenticated;
 /// Created by the <c>migrate</c> command.
 /// </summary>
 /// <remarks>REF-024</remarks>
-internal sealed class DatabaseKeyRing : IXmlRepository
+internal sealed class DatabaseKeyRing : IKeyRingStore
 {
     private const string PostgreSqlCreate = """
         CREATE SCHEMA IF NOT EXISTS mcp_server;
@@ -58,7 +57,7 @@ internal sealed class DatabaseKeyRing : IXmlRepository
     }
 
     /// <summary>Creates the table and lets the application role use it. Safe to repeat.</summary>
-    public async Task CreateTableAsync(CancellationToken cancellationToken)
+    public async Task CreateStoreAsync(CancellationToken cancellationToken)
     {
         await using var connection = _connect();
         await connection.OpenAsync(cancellationToken);

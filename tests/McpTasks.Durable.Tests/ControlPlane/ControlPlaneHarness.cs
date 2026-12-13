@@ -33,9 +33,13 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
     /// When given, Execution's terminal notifier takes the place of <see cref="Notifier"/> and runs
     /// this callback. Everything else of Execution stays faked.
     /// </param>
+    /// <param name="provider">Sets up the fake provider before anything is created from it.</param>
+    /// <param name="broker">When given, the broker registered in DI: broker mode (HST-046).</param>
     public ControlPlaneHarness(
         Action<DurableTasksOptions>? configure = null,
-        Func<CallLog, IMcpTaskTerminalCallback>? callback = null)
+        Func<CallLog, IMcpTaskTerminalCallback>? callback = null,
+        Action<FakeStorageProvider>? provider = null,
+        Func<FakeTimeProvider, IMcpTaskSignalBroker>? broker = null)
     {
         Time = new FakeTimeProvider();
         Log = new CallLog(Time);
@@ -47,8 +51,15 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
         Metrics = new FakeMetrics(Log);
         Catalog = new FakeTaskToolCatalog();
         Notifier = new FakeTerminalNotifier(Log);
+        provider?.Invoke(Provider);
+        Broker = broker?.Invoke(Time);
 
         var services = new ServiceCollection();
+        if (Broker is not null)
+        {
+            services.AddSingleton(Broker);
+        }
+
         if (callback is not null)
         {
             // Registered first, so that the fakes below take the place of its other services.
@@ -78,6 +89,8 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
         Options = _services.GetRequiredService<IOptions<DurableTasksOptions>>().Value;
         State = _services.GetRequiredService<IInstanceState>();
         Drain = _services.GetRequiredService<IDrainControl>();
+        Publisher = _services.GetRequiredService<ISignalPublisher>();
+        Statistics = _services.GetRequiredService<IAdmissionStatisticsSource>();
         _service = Assert.Single(_services.GetServices<IHostedService>());
     }
 
@@ -106,6 +119,16 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
     public IInstanceState State { get; }
 
     public IDrainControl Drain { get; }
+
+    /// <summary>The broker registered in broker mode; null in polling mode.</summary>
+    public IMcpTaskSignalBroker? Broker { get; }
+
+    /// <summary>The broker as the in-memory test broker, in broker mode.</summary>
+    public InMemorySignalBroker InMemoryBroker => Assert.IsType<InMemorySignalBroker>(Broker);
+
+    public ISignalPublisher Publisher { get; }
+
+    public IAdmissionStatisticsSource Statistics { get; }
 
     public long Now => Time.GetTimestamp();
 
