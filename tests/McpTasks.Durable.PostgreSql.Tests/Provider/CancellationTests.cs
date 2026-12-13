@@ -35,6 +35,10 @@ public sealed class CancellationTests(TestServer server) : IServerTests
     [InlineData("IsLeader", "instances", "Leader")]
     [InlineData("DeleteDueFinishedTasks", "finished_tasks", "Leader")]
     [InlineData("CountDueFinishedTasks", "finished_tasks", "Leader")]
+    [InlineData("ReadLiveInstances", "instances", "Leader")]
+    [InlineData("ReadUnfinishedTasks", "active_tasks", "Leader")]
+    [InlineData("ReadUnfinishedTask", "active_tasks", "Leader")]
+    [InlineData("ReadEarliestDeleteAfter", "finished_tasks", "Leader")]
     public async Task SharedStatement_CancelledWhileItsRoundTripWaits_EndsWithItsResult(
         string statement, string table, string planeName)
     {
@@ -60,6 +64,34 @@ public sealed class CancellationTests(TestServer server) : IServerTests
 
         Assert.False(interrupted, "The round trip under way was interrupted.");
         Assert.Equal(arranged.Expected, await call.WaitAsync(TimeSpan.FromSeconds(10), Token));
+    }
+
+    [Theory]
+    [Trait("Req", "STO-049")]
+    [Trait("Req", "STO-056")]
+    [Trait("Req", "STO-057")]
+    [Trait("Req", "STO-058")]
+    [Trait("Req", "STO-059")]
+    [InlineData("ReadLiveInstances", "instances")]
+    [InlineData("ReadUnfinishedTasks", "active_tasks")]
+    [InlineData("ReadUnfinishedTask", "active_tasks")]
+    [InlineData("ReadEarliestDeleteAfter", "finished_tasks")]
+    public async Task LeaderRead_WithACancelledToken_ThrowsWithoutARoundTrip(string statement, string table)
+    {
+        await using var db = await ProviderDatabase.CreateAsync(server);
+        var arranged = await ArrangeAsync(db, statement);
+        await using var connection = await db.OpenAsync(ConnectionPlane.Leader);
+        // A round trip would wait for this lock: the call must end without one.
+        await using var holding = await db.BeginAsync();
+        await holding.LockTableAsync(table);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        await cancel.CancelAsync();
+
+        var failure = await Record.ExceptionAsync(
+            () => RunAsync(db, connection, statement, arranged, cancel.Token).WaitAsync(TimeSpan.FromSeconds(2), Token));
+        await holding.RollbackAsync();
+
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
     }
 
     [Fact]
@@ -246,6 +278,22 @@ public sealed class CancellationTests(TestServer server) : IServerTests
                 await db.InsertFinishedAsync(-60, 3);
                 expected = 3L;
                 break;
+            case "ReadLiveInstances":
+                expected = 1;
+                break;
+            case "ReadUnfinishedTasks":
+                await db.EnqueueAsync();
+                await db.EnqueueAsync();
+                expected = 2;
+                break;
+            case "ReadUnfinishedTask":
+                taskId = await db.EnqueueAsync();
+                expected = Tool;
+                break;
+            case "ReadEarliestDeleteAfter":
+                await db.InsertFinishedAsync(-60);
+                expected = true;
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(statement));
         }
@@ -271,6 +319,10 @@ public sealed class CancellationTests(TestServer server) : IServerTests
         "IsLeader" => await db.Control.IsLeaderAsync(connection, rows.Instance, token),
         "DeleteDueFinishedTasks" => await db.Control.DeleteDueFinishedTasksAsync(connection, 100, token),
         "CountDueFinishedTasks" => await db.Control.CountDueFinishedTasksAsync(connection, token),
+        "ReadLiveInstances" => (await db.Control.ReadLiveInstancesAsync(connection, token)).Instances.Count,
+        "ReadUnfinishedTasks" => (await db.Control.ReadUnfinishedTasksAsync(connection, null, 10, token)).Tasks.Count,
+        "ReadUnfinishedTask" => (await db.Control.ReadUnfinishedTaskAsync(connection, rows.TaskId, token))!.ToolName,
+        "ReadEarliestDeleteAfter" => (await db.Control.ReadEarliestDeleteAfterAsync(connection, token)).DeleteAfter.HasValue,
         _ => throw new ArgumentOutOfRangeException(nameof(statement)),
     };
 }

@@ -11,10 +11,10 @@ namespace McpTasks.Durable.ControlPlane;
 /// Starts and stops the control-plane threads with the host. Registration happens on the heartbeat's
 /// threads, so starting does not wait for the database. Stopping drains the instance first.
 /// </summary>
-/// <remarks>CTL-001, CTL-010, CTL-044</remarks>
+/// <remarks>CTL-001, CTL-010, CTL-044, CTL-052</remarks>
 internal sealed partial class ControlPlaneService(
     HeartbeatWorker heartbeat,
-    InstanceLoopWorker instanceLoop,
+    IWorkCoordinator instanceLoop,
     LeaderWorker leader,
     DrainWorker drain,
     ILogger<ControlPlaneService> logger)

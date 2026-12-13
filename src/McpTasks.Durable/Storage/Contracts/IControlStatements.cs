@@ -3,8 +3,8 @@ using System.Data.Common;
 namespace McpTasks.Durable.Storage.Contracts;
 
 /// <summary>
-/// Shared statements of the control plane: written once for both providers, unlike the dialect. Every
-/// method takes an open connection of the plane named on it, which the caller keeps, and uses the
+/// Shared statements of the control plane: written once for every provider, unlike the dialect.
+/// Every method takes an open connection of the plane named on it, which the caller keeps, and uses the
 /// database clock (STO-016). No statement sets a timeout of its own: each round trip is limited as
 /// the provider configured the connection (<see cref="ITaskStorageProvider.OpenConnectionAsync"/>),
 /// by <c>DurableTasksOptions.ControlStatementTimeout</c> while the server answers and by the
@@ -19,7 +19,7 @@ namespace McpTasks.Durable.Storage.Contracts;
 /// </para>
 /// </summary>
 /// <remarks>
-/// <para>STO-031, STO-040, STO-041, STO-042, STO-043, STO-045, STO-046, STO-048, STO-049</para>
+/// <para>STO-031, STO-040, STO-041, STO-042, STO-043, STO-045, STO-046, STO-048, STO-049, STO-056…059</para>
 /// <para>
 /// The two statements on the instance row are synchronous, so that they need no thread pool thread
 /// (STO-043). They take no cancellation token and block the calling thread until they return.
@@ -87,6 +87,66 @@ internal interface IControlStatements
     /// <param name="cancellationToken">Checked before the statement is sent.</param>
     /// <remarks>STO-016, STO-048, STO-049</remarks>
     public Task<long> CountDueFinishedTasksAsync(
+        DbConnection connection,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The live instances for the scheduled leader: every <c>active</c> instance row whose lease ends
+    /// after now on the database clock, in the database's order of <c>instance_id</c>, and the leader,
+    /// the lowest of them in that order (the rule of <see cref="IsLeaderAsync"/>); null when there is
+    /// none. Carries the database's now at the read. Takes no lock and writes nothing. Plane:
+    /// <see cref="ConnectionPlane.Leader"/>.
+    /// </summary>
+    /// <param name="connection">An open leader connection, which the caller keeps.</param>
+    /// <param name="cancellationToken">Checked before the statement is sent.</param>
+    /// <remarks>STO-016, STO-049, STO-056</remarks>
+    public Task<LiveInstances> ReadLiveInstancesAsync(
+        DbConnection connection,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// One page of active tasks (queued, working, input required), any owner, in the database's
+    /// order of <c>task_id</c>: those after <paramref name="after"/> in that order, all when it is
+    /// null, at most <paramref name="batchSize"/>. A page shorter than asked is the last one. Carries
+    /// the database's now at the read. Takes no lock and writes nothing. Plane:
+    /// <see cref="ConnectionPlane.Leader"/>.
+    /// </summary>
+    /// <param name="connection">An open leader connection, which the caller keeps.</param>
+    /// <param name="after">The last task id of the previous page; null for the first page.</param>
+    /// <param name="batchSize">The most tasks returned: positive, at most 1 000.</param>
+    /// <param name="cancellationToken">Checked before the statement is sent.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The batch size is not positive or is more than 1 000.
+    /// </exception>
+    /// <remarks>STO-016, STO-049, STO-057</remarks>
+    public Task<UnfinishedTasksPage> ReadUnfinishedTasksAsync(
+        DbConnection connection,
+        Guid? after,
+        int batchSize,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The active row of one task, any owner; null when there is none (the task finished, was deleted
+    /// or is unknown). Takes no lock and writes nothing. Plane: <see cref="ConnectionPlane.Leader"/>.
+    /// </summary>
+    /// <param name="connection">An open leader connection, which the caller keeps.</param>
+    /// <param name="taskId">The task.</param>
+    /// <param name="cancellationToken">Checked before the statement is sent.</param>
+    /// <remarks>STO-049, STO-058</remarks>
+    public Task<UnfinishedTask?> ReadUnfinishedTaskAsync(
+        DbConnection connection,
+        Guid taskId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The earliest <c>delete_after</c> of the finished tasks, past or future; null when there is
+    /// none. Carries the database's now at the read. Takes no lock and writes nothing. Plane:
+    /// <see cref="ConnectionPlane.Leader"/>.
+    /// </summary>
+    /// <param name="connection">An open leader connection, which the caller keeps.</param>
+    /// <param name="cancellationToken">Checked before the statement is sent.</param>
+    /// <remarks>STO-016, STO-049, STO-059</remarks>
+    public Task<EarliestDeleteAfter> ReadEarliestDeleteAfterAsync(
         DbConnection connection,
         CancellationToken cancellationToken);
 }

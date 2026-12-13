@@ -69,8 +69,8 @@ internal sealed class DurableTasksOptionsValidator : IValidateOptions<DurableTas
             failures.Add(
                 "Tasks: no database provider is selected. Add the package " +
                 "McpTasks.Durable.PostgreSql or McpTasks.Durable.SqlServer and " +
-                "call o.UsePostgreSql(connectionString) or o.UseSqlServer(connectionString) in " +
-                "WithDurableTasks.");
+                "call o.UsePostgreSql(connectionString) or o.UseSqlServer(connectionString) " +
+                "in WithDurableTasks.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

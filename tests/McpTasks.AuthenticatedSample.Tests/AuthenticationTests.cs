@@ -5,14 +5,17 @@ using McpTasks.AuthenticatedSample.Tests.Infrastructure;
 namespace McpTasks.AuthenticatedSample.Tests;
 
 /// <summary>The 401 challenge, token validation, the Origin rule, anonymous paths (REF-017 to REF-020, REF-025).</summary>
-[Trait("Category", "AuthSample")]
-public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
+public abstract class AuthenticationTestsBase(SampleTarget target) : IDisposable
 {
-    private readonly McpHttp _client = new(host.BaseUri);
+    private readonly McpHttp _client = new(target.BaseUri);
 
-    private string MetadataUrl => $"{host.BaseUri.GetLeftPart(UriPartial.Authority)}/.well-known/oauth-protected-resource";
+    private string MetadataUrl => $"{target.BaseUri.GetLeftPart(UriPartial.Authority)}/.well-known/oauth-protected-resource";
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _client.Dispose();
+        GC.SuppressFinalize(this);
+    }
 
     [Fact]
     [Trait("Req", "REF-018")]
@@ -39,7 +42,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-018")]
     public async Task Mcp_ValidTokenInQueryString_Is401WithFirstForm()
     {
-        var token = host.Issuer.For("query-user");
+        var token = target.Issuer.For("query-user");
 
         var reply = await _client.CallToolAsync(
             "sleep", new JsonObject { ["seconds"] = 1 }, token: null, query: $"?access_token={token}");
@@ -66,7 +69,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     [InlineData("malformed")]
     public async Task Mcp_InvalidToken_Is401InvalidTokenWithEmptyBody(string variant)
     {
-        var token = host.Issuer.Variant(variant, "invalid-" + variant);
+        var token = target.Issuer.Variant(variant, "invalid-" + variant);
 
         var reply = await _client.SleepAsync(1, token);
 
@@ -83,7 +86,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     [InlineData("not-yet-valid-within-skew")]
     public async Task Mcp_AcceptableToken_CreatesTask(string variant)
     {
-        var token = host.Issuer.Variant(variant, "accepted-" + variant);
+        var token = target.Issuer.Variant(variant, "accepted-" + variant);
 
         var reply = await _client.SleepAsync(1, token);
 
@@ -95,7 +98,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-020")]
     public async Task Mcp_ValidToken_RunsToolToCompletion()
     {
-        var token = host.Issuer.For("sleeper-" + Guid.NewGuid().ToString("N"));
+        var token = target.Issuer.For("sleeper-" + Guid.NewGuid().ToString("N"));
         const int toolSeconds = 1;
         var created = await _client.SleepAsync(toolSeconds, token);
         Assert.NotNull(created.TaskId);
@@ -107,7 +110,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
         Assert.True(
             done.TaskStatus == "completed",
             $"Expected status 'completed' but got '{done.TaskStatus}'. Full tasks/get body (statusMessage, error, reason):\n{done.Body}\n"
-            + $"Last 40 lines of the sample's output:\n{host.Server.Tail(40)}");
+            + $"Last 40 lines of the sample's output:\n{target.Tail()}");
         Assert.Equal("slept 1 s", done.ResultText);
     }
 
@@ -115,7 +118,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-023")]
     public async Task Sleep_SecondsOutOfRange_IsErrorResult()
     {
-        var token = host.Issuer.For("range-" + Guid.NewGuid().ToString("N"));
+        var token = target.Issuer.For("range-" + Guid.NewGuid().ToString("N"));
         var created = await _client.SleepAsync(0, token);
 
         var done = await _client.WaitForStatusAsync(created.TaskId!, token, "completed", "failed");
@@ -127,7 +130,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     [Trait("Req", "REF-023")]
     public async Task ToolsList_Offers_ExactlySleepAndWhoami()
     {
-        var token = host.Issuer.For("lister");
+        var token = target.Issuer.For("lister");
 
         var reply = await _client.SendAsync("tools/list", "tools/list", new JsonObject(), token);
 
@@ -142,7 +145,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     public async Task Mcp_UnlistedOriginWithValidToken_Is403()
     {
         var reply = await _client.SleepAsync(
-            1, host.Issuer.For("origin-user"), new Dictionary<string, string> { ["Origin"] = "https://evil.example.com" });
+            1, target.Issuer.For("origin-user"), new Dictionary<string, string> { ["Origin"] = "https://evil.example.com" });
 
         Assert.Equal(403, reply.Status);
     }
@@ -163,7 +166,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     public async Task Mcp_UnlistedOriginWithInvalidToken_Is403()
     {
         var reply = await _client.SleepAsync(
-            1, host.Issuer.Variant("wrong-audience", "x"), new Dictionary<string, string> { ["Origin"] = "https://evil.example.com" });
+            1, target.Issuer.Variant("wrong-audience", "x"), new Dictionary<string, string> { ["Origin"] = "https://evil.example.com" });
 
         Assert.Equal(403, reply.Status);
     }
@@ -173,7 +176,7 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
     public async Task Mcp_ListedOriginWithValidToken_CreatesTask()
     {
         var reply = await _client.SleepAsync(
-            1, host.Issuer.For("origin-ok"), new Dictionary<string, string> { ["Origin"] = AuthSampleHost.AllowedOrigin });
+            1, target.Issuer.For("origin-ok"), new Dictionary<string, string> { ["Origin"] = AuthSampleHost.AllowedOrigin });
 
         Assert.Equal(200, reply.Status);
         Assert.NotNull(reply.TaskId);
@@ -233,11 +236,16 @@ public sealed class AuthenticationTests(AuthSampleHost host) : IDisposable
         Assert.Equal(
             ["authorization_servers", "bearer_methods_supported", "resource"],
             root.EnumerateObject().Select(p => p.Name).Order().ToArray());
-        Assert.Equal(AuthSampleHost.ResourceUrl(host.BaseUri.Port), root.GetProperty("resource").GetString());
-        Assert.Equal([host.Issuer.Authority], root.GetProperty("authorization_servers").EnumerateArray().Select(e => e.GetString()).ToArray());
+        Assert.Equal(AuthSampleHost.ResourceUrl(target.BaseUri.Port), root.GetProperty("resource").GetString());
+        Assert.Equal([target.Issuer.Authority], root.GetProperty("authorization_servers").EnumerateArray().Select(e => e.GetString()).ToArray());
         Assert.Equal(["header"], root.GetProperty("bearer_methods_supported").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
+}
 
+/// <summary>The checks above against the child process of polling mode, with the process-output checks (REF-028).</summary>
+[Trait("Category", "AuthSample")]
+public sealed class AuthenticationTests(AuthSampleHost host) : AuthenticationTestsBase(host.Target)
+{
     [Fact]
     [Trait("Req", "REF-028")]
     public void Serve_ProductionWithoutKeyVault_LogsOneUnprotectedKeyRingWarning()

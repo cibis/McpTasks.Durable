@@ -1,7 +1,7 @@
 # Checks the packed packages before anything is published (CLD-035). Reads the .nupkg and .snupkg files of one
 # folder; touches nothing else, no network.
 #
-#   powershell -File eng/release/Test-Packages.ps1 -Folder <packages folder> [-Version 1.0.0-preview.1] [-AllowMissingRepository]
+#   powershell -File eng/release/Test-Packages.ps1 -Folder <packages folder> [-Version 1.0.0-preview.2] [-Local]
 #
 # -Local is for the local rehearsal only: it accepts the version 0.0.0-local.N (the release minimum refuses it)
 # and a folder without git, which has no repository url or commit. The release workflow never uses it.
@@ -58,7 +58,7 @@ function Test-PackageSet($Packages, $Symbols, [string]$ExpectedVersion, [bool]$L
         if ([IO.Path]::GetFileName($p.Path) -cne "$id.$ver.nupkg") { $problems.Add("$([IO.Path]::GetFileName($p.Path)): file name does not match id.version of the nuspec ($id.$ver)") }
     }
 
-    # exactly the release packages of ReleaseCommon.ps1 (four in 1.0.0-preview.1)
+    # exactly the release packages of ReleaseCommon.ps1 (five)
     foreach ($id in $script:PackageIds) { if (-not $info.ContainsKey($id)) { $problems.Add("missing package $id") } }
     foreach ($id in @($info.Keys)) {
         if ($script:PackageIds -cnotcontains $id) {
@@ -131,7 +131,7 @@ function Test-PackageSet($Packages, $Symbols, [string]$ExpectedVersion, [bool]$L
         if ($id -ceq 'McpTasks.Durable') {
             foreach ($d in $deps) { if ($d.Id -match $script:DriverPattern) { $problems.Add("${id}: depends on the database driver $($d.Id)") } }
         }
-        if ($id -ceq 'McpTasks.Durable.PostgreSql' -or $id -ceq 'McpTasks.Durable.SqlServer') {
+        if ($script:ProviderPackageIds -ccontains $id) {
             $core = @($deps | Where-Object { $_.Id -ceq 'McpTasks.Durable' })
             if ($core.Count -eq 0) { $problems.Add("${id}: no dependency on McpTasks.Durable") }
             else {

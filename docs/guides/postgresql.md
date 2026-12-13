@@ -88,6 +88,12 @@ Values the `WithDurableTasks` delegate adds to `AllowedOrigins` join the configu
 another origin also needs your CORS policy on the MCP endpoint: listing the origin does not configure
 CORS.
 
+## Optional broker
+
+Without a broker the instances poll the database (polling mode; an idle instance backs off up to
+5 s). They can use Azure Service Bus instead: `signal-broker.md`. On PostgreSQL broker mode is tested
+locally only, with an in-memory broker; it is not run in Azure.
+
 ## Tools that ask for input
 
 A tool gets only the input the client declared support for on the `tools/call` that created the task

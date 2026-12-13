@@ -3,7 +3,7 @@
 Everything users copy: the `dotnet new mcp-tasks-server` template (here), the sample server
 (`samples/`), Docker Compose (`deploy/compose/`), user guides (`docs/guides/`).
 
-The template package is not packable (`IsPackable=false`) and is not released in 1.0.0-preview.1; it comes with REF-001.
+The template package is not packable (`IsPackable=false`) and is not released in 1.0.0-preview.2, which ships five packages without it; it comes with REF-001.
 
 ## Read for a task
 - Spec: `docs/specs/reference.md` (REF-*).

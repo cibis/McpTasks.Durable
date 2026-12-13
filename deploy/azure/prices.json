@@ -17,6 +17,12 @@
     "basicPerDay": 0.167,
     "note": "Azure Container Registry Basic, list price 0.167 USD per day (about 5 USD a month), billed per day while the registry exists; the included storage (10 GiB) covers one image and an `az acr build` is billed per second of build time (list price about 0.0001 USD per second, verify; a 5 minute build is about 0.03 USD, not counted in the estimate). Only the developer environments create one (CLD-056); the estimate counts every started day."
   },
+  "serviceBus": {
+    "standardBasePerHour": 0.0135,
+    "includedOperationsPerMonth": 13000000,
+    "perMillionOperationsBeyond": 0.80,
+    "note": "Service Bus Standard, list price base charge 0.0135 USD per hour of the namespace, billed per started hour (verify), 13 million operations a month included and 0.80 USD per million beyond. A test run stays far inside the included operations, so the estimate counts only the base hours (CLD-067)."
+  },
   "runnerPerMinute": 0.008,
   "runnerNote": "GitHub Actions standard Linux runner list price (verify). Reported separately; free for public repositories and within the free minutes of a private one."
 }

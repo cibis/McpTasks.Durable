@@ -1,7 +1,9 @@
+using McpTasks.Durable.ControlPlane.Broker;
 using McpTasks.Durable.ControlPlane.Drain;
 using McpTasks.Durable.ControlPlane.Heartbeat;
 using McpTasks.Durable.ControlPlane.InstanceLoop;
 using McpTasks.Durable.ControlPlane.Leader;
+using McpTasks.Durable.Hosting.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using InstanceState = McpTasks.Durable.ControlPlane.Heartbeat.InstanceState;
@@ -13,10 +15,12 @@ namespace McpTasks.Durable.ControlPlane.Contracts;
 internal static class ControlPlaneServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="IInstanceState"/>, <see cref="IAdmissionStatisticsSource"/> and
-    /// <see cref="IDrainControl"/> as singletons, and one hosted service that runs the heartbeat, the
-    /// instance loop, the leader duties and the drain on their own threads from <c>StartAsync</c>
-    /// until <c>StopAsync</c>, which drains first. Calling again changes nothing.
+    /// Registers <see cref="IInstanceState"/>, <see cref="IAdmissionStatisticsSource"/>,
+    /// <see cref="IDrainControl"/> and <see cref="ISignalPublisher"/> as singletons, and one hosted
+    /// service that runs the heartbeat, the instance loop (or, with a registered
+    /// <c>IMcpTaskSignalBroker</c>, the broker coordinator), the leader duties and the drain on their
+    /// own threads from <c>StartAsync</c> until <c>StopAsync</c>, which drains first. Calling again
+    /// changes nothing.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -43,8 +47,17 @@ internal static class ControlPlaneServiceCollectionExtensions
         services.TryAddSingleton<AdmissionStatistics>();
         services.TryAddSingleton<IAdmissionStatisticsSource>(
             static provider => provider.GetRequiredService<AdmissionStatistics>());
+        services.TryAddSingleton<WorkNudge>();
+        services.TryAddSingleton<ISignalPublisher, SignalPublisher>();
         services.TryAddSingleton<HeartbeatWorker>();
+        services.TryAddSingleton<InstanceSteps>();
         services.TryAddSingleton<InstanceLoopWorker>();
+
+        // A registered broker switches the instance to broker mode (CTL-052, HST-046).
+        services.TryAddSingleton<IWorkCoordinator>(static provider =>
+            provider.GetService<IMcpTaskSignalBroker>() is { } broker
+                ? ActivatorUtilities.CreateInstance<BrokerCoordinator>(provider, broker)
+                : provider.GetRequiredService<InstanceLoopWorker>());
         services.TryAddSingleton<LeaderWorker>();
         services.TryAddSingleton<DrainWorker>();
         services.TryAddSingleton<IDrainControl>(

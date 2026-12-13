@@ -7,13 +7,13 @@ Owner: `storage`. Internal types, visible to the provider packages and unit test
 
 | Contract | Shape | Spec |
 |---|---|---|
-| `StorageServiceCollectionExtensions` | `AddMcpTasksStorage()` registers `ITaskReader`, `ITaskStatements` and `IControlStatements`. The caller registers the storage provider, `IMcpTasksMetrics`, the options and optionally a `TimeProvider`. | HST-001 |
+| `StorageServiceCollectionExtensions` | `AddMcpTasksStorage()` registers `ITaskReader`, `ITaskStatements` and `IControlStatements` (the shared ones); statements registered before the call win. The caller registers the storage provider, `IMcpTasksMetrics`, the options and optionally a `TimeProvider`. | HST-001 |
 
 ## Provider contract
 
 | Contract | Shape (prose) | Spec |
 |---|---|---|
-| `ITaskStorageProvider` | Implemented once per provider package. Exposes: the dialect; a connection factory per plane; startup checks returning `StartupCheckFinding`s (`StartupCheckSeverity` error or warning), never about the schema version; the expected and actual schema version (actual: null only when there is none, may be newer; Hosting alone compares them); `ApplySchemaAsync` (the `migrate` command: configured connection string with a login that may create the schema, all scripts in one transaction, idempotent, no change on a newer schema); `StorageDiagnostics` (`cleanup_debt`, `oldest_xact_age`); a provider name for telemetry; `OpenHeartbeatConnection()` and `Heartbeat(connection, transaction, instanceId, lease, claims15m)`, the synchronous heartbeat open and operation 5; `UtcNowSql`, the database-clock expression for shared statements. Only `UtcNowSql` has a default (below). A control connection carries its limits: the server-side statement timeout and a client-side limit, stated by the provider, on the open and every round trip, without the caller setting a timeout. Schema scripts keep the previous version's statements working (STO-007). | STO-007, STO-030…037, STO-043, STO-044, STO-046 |
+| `ITaskStorageProvider` | Implemented once per provider package. Exposes: the dialect; a connection factory per plane; startup checks returning `StartupCheckFinding`s (`StartupCheckSeverity` error or warning), never about the schema version; the expected and actual schema version (actual: null only when there is none, may be newer; Hosting alone compares them); `ApplySchemaAsync` (the `migrate` command: configured connection string with a login that may create the schema, all scripts in one transaction, idempotent, no change on a newer schema); `StorageDiagnostics` (`cleanup_debt`, `oldest_xact_age`); a provider name for telemetry; `OpenHeartbeatConnection()` and `Heartbeat(connection, transaction, instanceId, lease, claims15m)`, the synchronous heartbeat open and operation 5; `UtcNowSql`, the database-clock expression for shared statements. Only the last has a default (below). A control connection carries its limits: the server-side statement timeout and a client-side limit, stated by the provider, on the open and every round trip, without the caller setting a timeout. Schema scripts keep the previous version's statements working (STO-007). | STO-007, STO-030…037, STO-043, STO-044, STO-046 |
 | `ConnectionPlane` | enum: `Data` (main pool, 5 s timeout), `Heartbeat` (dedicated, non-pooled), `InstanceLoop`, `Leader` (2 s timeout each). `StatementTimeouts.For(plane, options)` gives the configured value; 5 s and 2 s are the defaults. | STO-032 |
 | `ITaskDialect` | Exactly thirteen operations, each one guarantee-carrying statement, async, taking a connection of the right plane: | STO-030 |
 
@@ -69,6 +69,14 @@ limits apply (STO-046).
 | `IsLeaderAsync(connection, instanceId, token)` | Leader | leader check: true only if this is the lowest `instance_id` among `active` rows with an unexpired lease (database clock); no lock, no write | STO-045 |
 | `DeleteDueFinishedTasksAsync(connection, batchSize, token)` | Leader | cleaner delete: one batch past `delete_after`, at most 1 000; returns the count | STO-034, STO-042 |
 | `CountDueFinishedTasksAsync(connection, token)` | Leader | cleaner backlog: finished tasks past `delete_after`, counted up to 500 000 (that value means that many or more); writes nothing | STO-048 |
+| `ReadLiveInstancesAsync(connection, token)` | Leader | `LiveInstances`: the `active` rows with an unexpired lease (`InstanceLease`: id, lease end) in the database's order of `instance_id`, the leader (the first; null when none, the rule of `IsLeaderAsync`), the database's now | STO-056 |
+| `ReadUnfinishedTasksAsync(connection, after, batchSize, token)` | Leader | `UnfinishedTasksPage`: active tasks of any owner after `after` (all when null) in the database's order of `task_id`, at most `batchSize` (1…1 000, otherwise `ArgumentOutOfRangeException`); a short page is the last; the database's now | STO-057 |
+| `ReadUnfinishedTaskAsync(connection, taskId, token)` | Leader | the task's active row as `UnfinishedTask` (id, tool name, `IsQueued`, `expires_at`), any owner; null when it has none | STO-058 |
+| `ReadEarliestDeleteAfterAsync(connection, token)` | Leader | `EarliestDeleteAfter`: the earliest `delete_after` of the finished tasks, past or future (null when none), and the database's now | STO-059 |
+
+The last four are the reads of the scheduled leader (broker mode). They take no lock and write
+nothing; the three that carry the database's now let the caller turn database times into delays
+without its own wall clock (STO-016).
 
 ### Cancelling a shared statement
 
@@ -92,7 +100,7 @@ provider without breaking the build.
 | Shared statements do | So the provider's schema and driver |
 |---|---|
 | bind `task_id`, `request_id`, `instance_id` as `DbType.Guid` and read them back as `Guid` | store them in the type that parameter compares with without conversion (SQL-005) |
-| read time columns (`ended_at`) with `GetDateTime` and take the value as UTC | return them as `DateTime` (on SqlClient a `datetimeoffset` column throws) |
+| read time columns (`ended_at`, `lease_expires_at`, `expires_at`, `delete_after`) and `UtcNowSql` with `GetDateTime` and take the value as UTC | return them as `DateTime` (on SqlClient a `datetimeoffset` column throws) |
 | bind text as `DbType.String` and payloads as `DbType.Binary`; read payloads as `byte[]` | accept those types for the text, JSON (`labels`) and binary columns |
 | read `queued_ms`, `run_ms` and counts through `Convert` | may use any integer type |
 | name parameters `@name`, limit rows with `OFFSET … FETCH`, read the clock through `UtcNowSql` | accept that syntax |
@@ -132,7 +140,7 @@ Every other member has no default: a provider, or a test double, implements it.
 | `TaskSnapshot` (`ActiveTaskSnapshot`, `FinishedTaskSnapshot`) | the row the read found, with `CreatedAt`, the derived `LastUpdatedAt` and `Ttl`; an active one carries `InputRequests` (set by the reader, empty from the dialect) and `RunningTime` (set by the dialect read: database now minus claim time; null while queued); a finished one carries `ResultLifetimeRemaining` (database clock), without which it is not cached | §5.3, STO-021, STO-024, STO-025, STO-026 |
 | `OutstandingInputRequest` | request id (the client's input request key) and payload of an unanswered request | STO-024 |
 | `EndedTaskSummary` | owner, tool name, queued and run durations, end time | STO-019, STO-050 |
-| `ReapedTask` | a task moved by operation 11 or 12: task id, terminal reason, `Ended` (`EndedTaskSummary`); its status is always `failed` | STO-050 |
+| `ReapedTask` | a task moved by operation 11 or 12: task id, terminal reason, `Ended` (`EndedTaskSummary`), and `InstanceId` (optional init property: the instance that owned the task when it was moved, so that it can be told; null when it had none or the provider does not report it); its status is always `failed` | STO-050, STO-055 |
 | `InstancePollRow` | own task id + pending request id, if any | §6.3 |
 | `DeliveryClaimOutcome`, `AnswerWriteOutcome` | outcomes of operations 6 and 7 | §6.4 |
 | `ReaperMoveRequest` | batch size (the most one call moves; the caller asks at most 500, a provider need not clamp), task TTL, finished retention (operations 11, 12); no status message or result | §6.6, STO-034, STO-038 |

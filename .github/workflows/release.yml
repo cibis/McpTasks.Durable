@@ -83,7 +83,7 @@ jobs:
             echo "::error::Commit $GITHUB_SHA is not on main. Release only commits that were merged."
             exit 1
           fi
-      - name: The version does not exist on nuget.org yet (any of the four packages)
+      - name: The version does not exist on nuget.org yet (any of the five packages)
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -147,9 +147,9 @@ jobs:
         shell: bash
         run: |
           echo "PKG_DIR=$RUNNER_TEMP/packages" >> "$GITHUB_ENV"
-          # The four package projects only (the samples are not packable and would only add warnings).
+          # The five package projects only (the samples are not packable and would only add warnings).
           # The template package follows in a later preview (eng/release/ReleaseCommon.ps1).
-          for p in src/McpTasks.Durable src/McpTasks.Durable.PostgreSql src/McpTasks.Durable.SqlServer src/McpTasks.Conformance; do
+          for p in src/McpTasks.Durable src/McpTasks.Durable.PostgreSql src/McpTasks.Durable.SqlServer src/McpTasks.Durable.AzureServiceBus src/McpTasks.Conformance; do
             dotnet pack "$p" -c Release --no-build -p:Version=$VERSION \
               -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }} \
               -p:RepositoryCommit=${{ github.sha }} \
@@ -164,7 +164,7 @@ jobs:
           cd "$PKG_DIR"
           sha256sum *.nupkg *.snupkg > SHA256SUMS.txt
           {
-            echo "## Packages $VERSION (four packages, built and tested once; publish uses exactly these files)"
+            echo "## Packages $VERSION (five packages, built and tested once; publish uses exactly these files)"
             echo
             echo '```'
             cat SHA256SUMS.txt
@@ -260,18 +260,19 @@ jobs:
           NUGET_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           echo "::add-mask::$NUGET_KEY"
-          for id in McpTasks.Durable McpTasks.Durable.PostgreSql McpTasks.Durable.SqlServer McpTasks.Conformance; do
+          for id in McpTasks.Durable McpTasks.Durable.PostgreSql McpTasks.Durable.SqlServer McpTasks.Durable.AzureServiceBus McpTasks.Conformance; do
             dotnet nuget push "$PKG_DIR/$id.$VERSION.nupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
             if [ -f "$PKG_DIR/$id.$VERSION.snupkg" ]; then
               dotnet nuget push "$PKG_DIR/$id.$VERSION.snupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
             fi
           done
           {
-            echo "## Pushed $VERSION to nuget.org (four packages, each with symbols)"
+            echo "## Pushed $VERSION to nuget.org (five packages, each with symbols)"
             echo
             echo "- McpTasks.Durable"
             echo "- McpTasks.Durable.PostgreSql"
             echo "- McpTasks.Durable.SqlServer"
+            echo "- McpTasks.Durable.AzureServiceBus"
             echo "- McpTasks.Conformance"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -287,7 +288,7 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
-      - name: Wait until nuget.org lists all four packages (up to 15 minutes)
+      - name: Wait until nuget.org lists all five packages (up to 15 minutes)
         shell: pwsh
         run: ./eng/release/Wait-NuGetIndex.ps1 -Version $env:VERSION -Mode Present -TimeoutMinutes 15
       - name: Restore and build a consumer project from nuget.org

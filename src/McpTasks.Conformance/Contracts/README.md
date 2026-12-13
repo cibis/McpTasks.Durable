@@ -78,6 +78,10 @@ public abstract class DurableTasksFixture : McpTaskStoreFixture
     // Runs after the suite's timers and before ConfigureProvider. Change timers here.
     protected virtual void ConfigureOptions(DurableTasksOptions options);
 
+    // Register extra services for this instance, e.g. an IMcpTaskSignalBroker (broker mode,
+    // HST-045, HST-046). Called once per instance, after WithDurableTasks. Default: nothing (CNF-014).
+    protected virtual void ConfigureServices(IServiceCollection services, ConformanceInstance instance);
+
     // Cut this instance off from the database until the next reset. Its process stays alive.
     public abstract ValueTask CrashAsync(ConformanceInstance instance, CancellationToken cancellationToken);
 

@@ -20,7 +20,8 @@ authority, …). It contains no secret and no authority-specific code. Read
   owner resolver. A caller sees only its own tasks.
 - `GET /.well-known/oauth-protected-resource` tells a client where the authorization server is
   (RFC 9728).
-- The database is PostgreSQL (default) or SQL Server, exactly as in the sample server.
+- The database is PostgreSQL (default) or SQL Server, with the optional Service Bus broker, exactly
+  as in the sample server (REF-024, REF-040; its README, **The broker**).
 
 ## Configuration
 
@@ -42,6 +43,10 @@ or invalid. `migrate` and `prestop` need no `Authentication__*` key.
 | `ConnectionStrings__Tasks` | none | yes (serving, `migrate`, `prestop`) | As in the sample server. |
 | `ConnectionStrings__TasksControl` | unset | no | PostgreSQL only; with `sqlserver` the server fails to start if set. |
 | `Tasks__Provider` | `postgresql` | no | `postgresql` or `sqlserver` in any casing; anything else fails the start. |
+| `ServiceBus__Namespace` | unset (no broker) | no | As in the sample server: `<namespace>.servicebus.windows.net` turns on the Service Bus broker, with either provider. Tests host the sample in process (`public partial class Program`) with their own broker registered in DI and leave this unset. |
+| `ServiceBus__WorkQueueName` | `work` | no | Optional work queue name; blank keeps the default. Used only with `ServiceBus__Namespace`. |
+| `ServiceBus__SignalQueueName` | `signals` | no | Optional signal queue name (session-enabled); blank keeps the default. Used only with `ServiceBus__Namespace`. |
+| `Sample__ManagedIdentityClientId` | unset | no | Client id of the user-assigned managed identity for Service Bus; blank means the default credential chain. |
 | `Tasks__*` | library defaults | no | Every library option, e.g. `Tasks__LeaseSeconds`, `Tasks__TerminationGracePeriodSeconds` (30), `Tasks__PreStopDelaySeconds` (15). |
 | `Sample__DataProtectionApplicationName` | `mcp-tasks-sample-authenticated` | no | Must be equal on all instances (the sample calls `UseDataProtection()`, so it needs the key ring in the database). |
 | `Sample__DataProtection__KeyVaultKeyId` | unset | no | The full Azure Key Vault key identifier (`https://<vault>.vault.azure.net/keys/<name>`, version optional). When set, the key ring in the database is wrapped with that key, for serving and `migrate`. A malformed value fails the start and names the setting. Unset: keys are stored unprotected, and outside Development one warning is logged at start. |

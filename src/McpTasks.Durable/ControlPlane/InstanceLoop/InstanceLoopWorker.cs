@@ -3,7 +3,6 @@ using McpTasks.Durable.ControlPlane.Contracts;
 using McpTasks.Durable.ControlPlane.Heartbeat;
 using McpTasks.Durable.Execution.Contracts;
 using McpTasks.Durable.Hosting.Contracts;
-using McpTasks.Durable.Storage.Contracts;
 using McpTasks.Durable.Telemetry.Contracts;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -12,24 +11,22 @@ using InstanceState = McpTasks.Durable.ControlPlane.Heartbeat.InstanceState;
 namespace McpTasks.Durable.ControlPlane.InstanceLoop;
 
 /// <summary>
-/// The instance loop, on its own thread: poll, reconcile, hand over answers and abandoned tasks,
-/// claim, and refresh the admission statistics. It opens an instance-loop connection for each step
-/// and gives it back, as that plane may hold only one.
+/// The instance loop of polling mode, on its own thread: poll, reconcile, hand over answers and
+/// abandoned tasks, claim, and refresh the admission statistics. It opens an instance-loop connection
+/// for each step and gives it back, as that plane may hold only one. While the instance is idle the
+/// interval between ticks doubles, up to 5 s.
 /// </summary>
-/// <remarks>CTL-001, CTL-020, CTL-021, CTL-022, CTL-023, CTL-024, CTL-025, CTL-028, CTL-029, CTL-050</remarks>
-internal sealed partial class InstanceLoopWorker : IDisposable
+/// <remarks>CTL-001, CTL-020, CTL-021, CTL-022, CTL-023, CTL-024, CTL-025, CTL-028, CTL-029, CTL-050, CTL-052, CTL-069</remarks>
+internal sealed partial class InstanceLoopWorker : IWorkCoordinator
 {
-    // The most one claim takes, whatever ClaimBatchSize says (CTL-024).
-    private const int MaxClaimBatchSize = 16;
+    // The longest interval of the idle back-off (CTL-069).
+    private static readonly TimeSpan IdleIntervalLimit = TimeSpan.FromSeconds(5);
 
-    private readonly ITaskStorageProvider _storage;
-    private readonly ITaskExecutor _executor;
-    private readonly ICancellationRegistry _registry;
-    private readonly ISlotAccounting _slots;
+    private readonly InstanceSteps _steps;
     private readonly ITaskToolCatalog _tools;
+    private readonly ISlotAccounting _slots;
+    private readonly WorkNudge _nudge;
     private readonly InstanceState _state;
-    private readonly ClaimWindow _claims;
-    private readonly AdmissionStatistics _statistics;
     private readonly IMcpTasksMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly DurableTasksOptions _options;
@@ -41,37 +38,48 @@ internal sealed partial class InstanceLoopWorker : IDisposable
     private long? _lastClaim;
     private bool _lastClaimFoundWork;
     private long? _lastRefresh;
+    private bool _idle;
+    private TimeSpan _interval;
+
+    // Written by the loop's thread, read by a nudging thread.
+    private volatile bool _backedOff;
 
     public InstanceLoopWorker(
-        ITaskStorageProvider storage,
-        ITaskExecutor executor,
-        ICancellationRegistry registry,
-        ISlotAccounting slots,
+        InstanceSteps steps,
         ITaskToolCatalog tools,
+        ISlotAccounting slots,
+        WorkNudge nudge,
         InstanceState state,
-        ClaimWindow claims,
-        AdmissionStatistics statistics,
         IMcpTasksMetrics metrics,
         TimeProvider timeProvider,
         IOptions<DurableTasksOptions> options,
         ILogger<InstanceLoopWorker> logger)
     {
-        _storage = storage;
-        _executor = executor;
-        _registry = registry;
-        _slots = slots;
+        _steps = steps;
         _tools = tools;
+        _slots = slots;
+        _nudge = nudge;
         _state = state;
-        _claims = claims;
-        _statistics = statistics;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _options = options.Value;
         _logger = logger;
+        _interval = _options.InstanceLoopInterval;
         _thread = new ControlThread("mcptasks-instance-loop", timeProvider);
     }
 
-    public void Start() => _thread.Start(Run);
+    public void Start()
+    {
+        // Only a backed-off loop is woken, so enqueues do not add ticks to a busy one (CTL-069).
+        _nudge.Attach(() =>
+        {
+            if (_backedOff)
+            {
+                _thread.Wake();
+            }
+        });
+        _thread.Start(Run);
+    }
 
     public Task StopAsync() => _thread.StopAsync();
 
@@ -79,21 +87,53 @@ internal sealed partial class InstanceLoopWorker : IDisposable
 
     private void Run(CancellationToken stop)
     {
+        var nextTick = _timeProvider.GetTimestamp();
         while (!stop.IsCancellationRequested)
         {
-            _tickStarted = _timeProvider.GetTimestamp();
-
-            // Blocks this thread, which is the loop's own, until the tick is done.
-            RunStep(WorkAsync, stop);
-            if (_lastRefresh is not { } last
-                || _timeProvider.GetElapsedTime(last, _tickStarted) >= _options.AdmissionStatisticsInterval)
+            // A nudge ends a backed-off wait with a tick at once (CTL-069).
+            var now = _timeProvider.GetTimestamp();
+            if (now >= nextTick || (_backedOff && _nudge.IsPending))
             {
-                RunStep(RefreshStatisticsAsync, stop);
+                _tickStarted = now;
+
+                // Blocks this thread, which is the loop's own, until the tick is done.
+                _idle = false;
+                RunStep(WorkAsync, stop);
+                _metrics.LoopCompleted(_timeProvider.GetElapsedTime(_tickStarted));
+                BackOff();
+                nextTick = NextTick();
             }
 
-            _metrics.LoopCompleted(_timeProvider.GetElapsedTime(_tickStarted));
-            _thread.WaitUntil(NextTick());
+            // On its own fixed interval, not on the ticks the back-off stretches (CTL-028, CTL-069).
+            now = _timeProvider.GetTimestamp();
+            if (_lastRefresh is not { } last
+                || _timeProvider.GetElapsedTime(last, now) >= _options.AdmissionStatisticsInterval)
+            {
+                _lastRefresh = now;
+                RunStep(_steps.RefreshStatisticsAsync, stop);
+            }
+
+            var refreshDue = ControlThread.After(
+                _timeProvider, _lastRefresh ?? now, _options.AdmissionStatisticsInterval);
+            _thread.WaitUntil(Math.Min(nextTick, refreshDue));
         }
+    }
+
+    // Doubles the interval after an idle tick, up to the limit; any work, any owned task or a task
+    // enqueued here sets it back (CTL-069).
+    private void BackOff()
+    {
+        var baseInterval = _options.InstanceLoopInterval;
+        if (_nudge.Take() || !_idle)
+        {
+            _interval = baseInterval;
+            _backedOff = false;
+            return;
+        }
+
+        var limit = baseInterval > IdleIntervalLimit ? baseInterval : IdleIntervalLimit;
+        _interval = _interval * 2 > limit ? limit : _interval * 2;
+        _backedOff = _interval > baseInterval;
     }
 
     private void RunStep(Func<CancellationToken, Task> step, CancellationToken stop)
@@ -118,7 +158,7 @@ internal sealed partial class InstanceLoopWorker : IDisposable
     // (CTL-024).
     private long NextTick()
     {
-        var interval = _options.InstanceLoopInterval;
+        var interval = _interval;
         if (_lastClaim is { } last && !_lastClaimFoundWork)
         {
             var claimDue = ControlThread.After(_timeProvider, last, _options.IdleClaimInterval);
@@ -140,154 +180,50 @@ internal sealed partial class InstanceLoopWorker : IDisposable
             return;
         }
 
-        var connection = await ConnectAsync(cancellationToken).ConfigureAwait(false);
+        var connection = await _steps.ConnectAsync(cancellationToken).ConfigureAwait(false);
         await using (connection.ConfigureAwait(false))
         {
-            await PollAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
-            await ClaimAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+            var polled = await _steps.PollAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+            var claimed = await ClaimAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+
+            // Idle: nothing owned, nothing running or waiting here, and the claim found nothing.
+            _idle = polled.OwnedTasks == 0
+                && claimed == 0
+                && _slots.RunningCount == 0
+                && _slots.WaitingCount == 0;
         }
     }
 
-    private async Task PollAsync(DbConnection connection, Guid instanceId, CancellationToken cancellationToken)
+    // The number of tasks claimed; 0 also when no claim ran.
+    private async Task<int> ClaimAsync(DbConnection connection, Guid instanceId, CancellationToken cancellationToken)
     {
-        // Taken before the poll: a task that ends during the poll is not taken for abandoned (CTL-050).
-        var runningBefore = _registry.Snapshot().Select(entry => entry.TaskId).ToHashSet();
-        var pollStarted = _timeProvider.GetTimestamp();
-        var rows = await _storage.Dialect
-            .PollInstanceAsync(connection, instanceId, cancellationToken)
-            .ConfigureAwait(false);
-        _state.MarkDatabaseReachable();
-
-        // A task claimed after the poll started may be missing from its result (CTL-021).
-        var owned = rows.Select(row => row.TaskId).ToHashSet();
-        foreach (var entry in _registry.Snapshot())
+        if (!_steps.MayClaim(instanceId, out var freeSlots))
         {
-            if (entry.CreatedAt < pollStarted && !owned.Contains(entry.TaskId))
-            {
-                _registry.Cancel(entry.TaskId);
-            }
-        }
-
-        // Before the claim, so answered tasks take free slots first (CTL-022).
-        foreach (var row in rows)
-        {
-            if (row.PendingRequestId is { } requestId && _state.IsCurrent(instanceId))
-            {
-                _executor.TryDeliverAnswer(row.TaskId, requestId);
-            }
-        }
-
-        // Every claim received before the poll was started on this thread, so a task with no entry
-        // then is not being run here (CTL-050).
-        foreach (var taskId in owned)
-        {
-            if (!runningBefore.Contains(taskId) && _state.IsCurrent(instanceId))
-            {
-                _executor.TryFailAbandoned(taskId, instanceId);
-            }
-        }
-    }
-
-    private async Task ClaimAsync(DbConnection connection, Guid instanceId, CancellationToken cancellationToken)
-    {
-        var freeSlots = _slots.FreeRunningSlots;
-        if (!_state.IsCurrent(instanceId)
-            || _state.IsDraining
-            || freeSlots <= 0
-            || _slots.FreeWaitingSlots <= 0
-            || _slots.AnswersWaitingForSlot > 0)
-        {
-            return;
+            return 0;
         }
 
         if (!_lastClaimFoundWork
             && _lastClaim is { } last
             && _timeProvider.GetElapsedTime(last, _tickStarted) < _options.IdleClaimInterval)
         {
-            return;
+            return 0;
         }
 
         var tools = _tools.ToolNames;
         if (tools.Count == 0)
         {
-            return;
+            return 0;
         }
 
         _lastClaim = _tickStarted;
         _lastClaimFoundWork = false;
-        var result = await _storage.Dialect
-            .ClaimAsync(
-                connection,
-                instanceId,
-                tools,
-                Math.Min(freeSlots, Math.Min(_options.ClaimBatchSize, MaxClaimBatchSize)),
-                cancellationToken)
+        var claimed = await _steps
+            .ClaimAsync(connection, instanceId, tools, freeSlots, cancellationToken)
             .ConfigureAwait(false);
-        _state.MarkDatabaseReachable();
-
-        if (!result.InstanceActive)
-        {
-            _state.TryFence(instanceId, FenceReason.Reaped);
-            return;
-        }
-
-        _lastClaimFoundWork = result.Tasks.Count > 0;
-        _claims.Record(result.Tasks.Count);
-        foreach (var task in result.Tasks)
-        {
-            // Null: the provider does not report it, which is not zero (CTL-029).
-            if (task.QueuedFor is { } queued)
-            {
-                _metrics.QueueWait(queued);
-            }
-
-            Start(instanceId, task);
-        }
-    }
-
-    // A task claimed under a registration that has ended is not run: the reaper moves it (CTL-025).
-    private void Start(Guid instanceId, ClaimedTask task)
-    {
-        try
-        {
-            _state.RunIfCurrent(instanceId, () => _executor.Start(task));
-        }
-#pragma warning disable CA1031 // One task that cannot start must not stop the others.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            LogStartFailed(exception, task.TaskId);
-        }
-    }
-
-    private async Task RefreshStatisticsAsync(CancellationToken cancellationToken)
-    {
-        var startedAt = _timeProvider.GetTimestamp();
-        _lastRefresh = _tickStarted;
-        var connection = await ConnectAsync(cancellationToken).ConfigureAwait(false);
-        await using (connection.ConfigureAwait(false))
-        {
-            var statistics = await _storage.Dialect
-                .ReadAdmissionStatisticsAsync(connection, cancellationToken)
-                .ConfigureAwait(false);
-            _state.MarkDatabaseReachable();
-            _statistics.Publish(statistics, startedAt);
-        }
-    }
-
-    private async ValueTask<DbConnection> ConnectAsync(CancellationToken cancellationToken)
-    {
-        var startedAt = _timeProvider.GetTimestamp();
-        var connection = await _storage
-            .OpenConnectionAsync(ConnectionPlane.InstanceLoop, cancellationToken)
-            .ConfigureAwait(false);
-        _metrics.PoolWait(McpTasksPool.Control, _timeProvider.GetElapsedTime(startedAt));
-        return connection;
+        _lastClaimFoundWork = claimed > 0;
+        return claimed;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "An instance loop tick failed.")]
     private partial void LogTickFailed(Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "Claimed task {TaskId} could not be started.")]
-    private partial void LogStartFailed(Exception exception, Guid taskId);
 }

@@ -61,6 +61,8 @@ public abstract class DurableTasksFixture : McpTaskStoreFixture
             options.PreStopEndpoint = UniquePreStopEndpoint();
             ConfigureProvider(options, instance);
         });
+
+        ConfigureServices(server.Services, instance);
     }
 
     /// <summary>Cuts this instance off from the database until the next reset. Its process stays alive.</summary>
@@ -112,6 +114,18 @@ public abstract class DurableTasksFixture : McpTaskStoreFixture
     /// </summary>
     /// <param name="options">The options of an instance, or of the schema command.</param>
     protected virtual void ConfigureOptions(DurableTasksOptions options)
+    {
+    }
+
+    /// <summary>
+    /// Registers extra services for this instance, e.g. an <see cref="IMcpTaskSignalBroker"/> (broker
+    /// mode, HST-045, HST-046). Runs once per instance, after <c>WithDurableTasks</c> is registered.
+    /// Default: nothing.
+    /// </summary>
+    /// <param name="services">The services of the instance.</param>
+    /// <param name="instance">The instance being built.</param>
+    /// <remarks>CNF-014</remarks>
+    protected virtual void ConfigureServices(IServiceCollection services, ConformanceInstance instance)
     {
     }
 

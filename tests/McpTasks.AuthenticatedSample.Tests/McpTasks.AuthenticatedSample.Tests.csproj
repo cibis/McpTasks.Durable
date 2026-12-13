@@ -11,13 +11,26 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Builds the sample so that its output exists; no assembly of it is referenced. The tests
-         find the dll in the sibling folder of the shared artifacts layout (SampleLocation). -->
-    <ProjectReference Include="..\..\samples\McpTasks.Sample.Authenticated\McpTasks.Sample.Authenticated.csproj"
-                      ReferenceOutputAssembly="false" />
+    <!-- Builds the sample so that its output exists (the child-process tests find the dll in the sibling
+         folder of the shared artifacts layout, SampleLocation) and hosts it in process for the broker mode
+         (REF-040 c: public partial class Program, WebApplicationFactory). -->
+    <ProjectReference Include="..\..\samples\McpTasks.Sample.Authenticated\McpTasks.Sample.Authenticated.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Broker mode: the in-memory broker of the core unit tests (one instance shared by two hosts). -->
+    <Compile Include="..\McpTasks.Durable.Tests\Fakes\InMemorySignalBroker.cs" Link="Linked\InMemorySignalBroker.cs" />
+    <!-- Broker mode with the real Service Bus (MCPTASKS_SERVICEBUS_NAMESPACE): the queue pairs and the shared
+         az login credential of the SQL Server provider tests (their namespace is kept). -->
+    <Compile Include="..\McpTasks.Durable.SqlServer.Tests\Database\ServiceBusQueuePairs.cs" Link="Linked\ServiceBusQueuePairs.cs" />
+    <Compile Include="..\McpTasks.Durable.SqlServer.Tests\Database\ServiceBusQueuePair.cs" Link="Linked\ServiceBusQueuePair.cs" />
+    <Compile Include="..\McpTasks.Durable.SqlServer.Tests\Database\CachedAzureCliCredential.cs" Link="Linked\CachedAzureCliCredential.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="Testcontainers.PostgreSql" />

@@ -67,4 +67,30 @@ internal static partial class ProtocolLog
         Level = LogLevel.Debug,
         Message = "An abandoned read of a stored task ended with {Cause}.")]
     private static partial void AbandonedReadEndedWith(this ILogger logger, string cause);
+
+    /// <remarks>PRO-072</remarks>
+    [LoggerMessage(
+        EventId = 8,
+        Level = LogLevel.Warning,
+        Message = "Queued task {TaskId} could not be announced through the broker; the leader announces queued work again.")]
+    public static partial void WorkNotAnnounced(this ILogger logger, Guid taskId, Exception exception);
+
+    /// <remarks>PRO-076</remarks>
+    [LoggerMessage(
+        EventId = 10,
+        Level = LogLevel.Warning,
+        Message = "Queued task {TaskId} could not be reported to the leader through the broker; the leader's safety scan finds it.")]
+    public static partial void LeaderNotTold(this ILogger logger, Guid taskId, Exception exception);
+
+    /// <remarks>PRO-075</remarks>
+    [LoggerMessage(
+        EventId = 9,
+        Level = LogLevel.Warning,
+        Message = "The {Kind} signal of task {TaskId} could not be sent to instance {InstanceId}; the client is asked to retry.")]
+    public static partial void SignalNotSent(
+        this ILogger logger,
+        string kind,
+        Guid taskId,
+        Guid instanceId,
+        Exception exception);
 }

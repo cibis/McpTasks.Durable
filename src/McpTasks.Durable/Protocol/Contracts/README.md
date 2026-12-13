@@ -108,6 +108,22 @@ A task is readable until `createdAt` + `ttlMs`; then it is "unknown task" (PRO-0
 - Cancel ends the task at once. Cancelling a finished task changes nothing and is acknowledged. The
   tool stops cooperatively, possibly after the reply.
 
+## Broker mode
+
+With a signal broker registered (HST-046; optional with PostgreSQL and SQL Server, DD-14) the server tells the instance running a task directly, instead of that instance
+finding out on its next poll (PRO-072…075). Replies are as above, except:
+
+- `tasks/cancel` of a task running on another instance, and `tasks/update` with an answer for one,
+  can fail with the retryable error `signal_failed` (below) when that instance could not be told
+  within 5 s. The cancel or the answer is then already stored. **Repeat the call**: it changes
+  nothing again and tells the instance again. This includes cancelling a task that is already
+  `cancelled`.
+- If the call is not repeated, a cancelled tool may run to its end (the task stays `cancelled`, its
+  result is discarded), and an answered task may end `failed` with `input_timeout`. The same can
+  happen if the server crashes between storing and telling, or the client gives up on the request
+  then.
+- `tools/call` is unchanged: a queued task is announced to the fleet without delaying the reply.
+
 ## Errors
 
 | Case | Code | `data` | Spec |
@@ -127,6 +143,7 @@ A task is readable until `createdAt` + `ttlMs`; then it is "unknown task" (PRO-0
 | Any other MCP protocol error of a custom owner resolver | as thrown | as thrown | PRO-015 |
 | Any other server failure | `-32603` | none | PRO-015 |
 | Refusal (retryable) | `-32603` | `reason`, `retryAfterSeconds` | PRO-006 |
+| Broker mode: the cancel or answer is stored, but the instance running the task was not told (`cancel`, `update`; retryable) | `-32603`, message `The instance running the task could not be told. Retry the request.` | `reason: signal_failed`, `retryAfterSeconds: 5` | PRO-075 |
 
 Over HTTP, `-32021` has status 400 for a request under protocol revision 2026-07-28 or later, as the
 MCP specification requires. For a request under an older revision, which does not define this error,
@@ -146,6 +163,7 @@ A client recognises a refusal by `data.retryAfterSeconds`, not by the code or me
 | `shed` | `tools/call` | the instance waits too long for a database connection | admission formula |
 | `fenced` | `tools/call` | the instance is fenced | admission formula |
 | `rate_limited` | `tasks/get` | the owner exceeds the rate on this instance | until a token is free, at least 1 |
+| `signal_failed` | `tasks/cancel`, `tasks/update` | broker mode only: stored, but the instance running the task was not told; not counted in `mcptasks.calls.rejected` | 5 |
 
 Admission formula: estimated wait in seconds ÷ 10, rounded up, clamped to 5–60; 5 while the estimate
 is unknown. Clients should retry with backoff and jitter and honour the hint. No refusal creates a
@@ -234,6 +252,9 @@ The caller registers:
 
 - the storage provider, `AddMcpTasksStorage()`, `AddMcpTasksExecution()`, `AddMcpTasksTelemetry()`;
 - `IInstanceState` and `IAdmissionStatisticsSource` (`AddMcpTasksControlPlane()`);
+- optionally `ISignalPublisher` (`AddMcpTasksControlPlane()` registers it; without one, or while it is
+  disabled, Protocol sends nothing, PRO-072…076, but still calls `TaskEnqueued()` on a disabled one,
+  PRO-076);
 - `IMcpTaskOwnerResolver` and, optionally, `IMcpTaskTerminalCallback`;
 - `DurableTasksOptions`, with `AdmissionMaxWait` and `FinishedRetention` set (Hosting's defaults do
   that);
@@ -254,5 +275,12 @@ invoker with a `ClaimedTask` whose request a received call stored. Admission cal
 requests answers are checked against, PRO-034), `WriteAnswerAsync` and
 `ITaskExecutor.TryDeliverAnswer`; `tasks/cancel` calls
 `MoveAsync`, then, if the move was won, `ICancellationRegistry.Cancel` (PRO-044) and, for a
-registered callback, `ReadEndedTaskAsync`. All database calls use `ConnectionPlane.Data`.
+registered callback, `ReadEndedTaskAsync`. With any `ISignalPublisher`, admission calls
+`TaskEnqueued()` after the enqueue. With an enabled one: admission then calls
+`AnnounceWorkAsync` in the background and, after `ITaskReader` returned the task still active,
+`SendToLeaderAsync(TaskQueued)` in the background with the read row's `ExpiresAt` (none when the
+read-back found no active task); `tasks/cancel` calls the dialect's `ReadAsync` after a won move
+of a task that was queued, then `NotifyAsync`; `tasks/update` calls `NotifyAsync` after the writes;
+a `NotifyAsync` is skipped when the task's instance is `IInstanceState.InstanceId`.
+All database calls use `ConnectionPlane.Data`.
 The rate limit and the shed threshold use the registered `TimeProvider`.

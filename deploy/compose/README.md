@@ -1,7 +1,8 @@
 # Docker Compose
 
 The local reference deployment and the system under test of `tests/McpTasks.SystemTests` (REF-003).
-Two profiles with the same topology: `postgres` and `sqlserver`.
+Two profiles with the same topology: `postgres` and `sqlserver`. Both run without a broker, in
+polling mode; there is no Service Bus profile (it is Azure only).
 
 **For local use and tests only:** development passwords, no verified TLS, no authentication (the
 caller names itself), keys stored unencrypted. Ports are bound to 127.0.0.1.

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Service Bus signal broker: implements the public IMcpTaskSignalBroker (Hosting). Tested on Azure only. -->
+
+  <PropertyGroup>
+    <PackageId>McpTasks.Durable.AzureServiceBus</PackageId>
+    <Description>Azure Service Bus signal broker for McpTasks.Durable: replaces the polling between instances with work wake-ups and targeted signals.</Description>
+    <RootNamespace>McpTasks.Durable.AzureServiceBus</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\McpTasks.Durable\McpTasks.Durable.csproj" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="McpTasks.Durable.AzureServiceBus.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+</Project>

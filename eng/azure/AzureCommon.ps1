@@ -40,6 +40,20 @@ function Get-RegistryName([string]$RunId) {
     return 'crmt' + (([BitConverter]::ToString($hash, 0, 8) -replace '-', '').ToLowerInvariant())
 }
 
+# Service Bus namespace names are global too, and a run ID may end with a hyphen, which they do not allow: named from
+# a hash of the run ID like the vault (CLD-067). 'sb-mt-' + 16 hex (22 characters, 6 to 50 allowed, starts with a
+# letter, ends with a letter or digit).
+function Get-RunHashSuffix([string]$RunId, [string]$Purpose) {
+    Assert-RunId $RunId
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("mcptasks-${Purpose}:$RunId")) }
+    finally { $sha.Dispose() }
+    return (([BitConverter]::ToString($hash, 0, 8) -replace '-', '').ToLowerInvariant())
+}
+function Get-ServiceBusName([string]$RunId) { return 'sb-mt-' + (Get-RunHashSuffix $RunId 'servicebus') }
+# The deployed sample server's own namespace (never shared with the tests: the leader session is exclusive).
+function Get-AppServiceBusName([string]$RunId) { return 'sb-mt-' + (Get-RunHashSuffix $RunId 'servicebus-app') }
+
 function Get-RunNames([string]$RunId) {
     Assert-RunId $RunId
     return [pscustomobject]@{
@@ -48,6 +62,8 @@ function Get-RunNames([string]$RunId) {
         Deployment    = "mcptasks-$RunId"
         KeyVault      = (Get-KeyVaultName $RunId)
         Registry      = (Get-RegistryName $RunId)
+        ServiceBus    = (Get-ServiceBusName $RunId)
+        AppServiceBus = (Get-AppServiceBusName $RunId)
     }
 }
 

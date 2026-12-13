@@ -111,13 +111,43 @@ internal sealed class McpConnection(HttpClient http, Uri endpoint, Caller caller
 
     /// <summary>Sends <c>tasks/update</c> with these input responses, whatever they hold.</summary>
     public Task<McpReply> UpdateRawAsync(string taskId, JsonObject inputResponses) =>
-        SendAsync(
+        RetrySignalFailedAsync(() => SendAsync(
             "tasks/update",
             taskId,
-            new JsonObject { ["taskId"] = taskId, ["inputResponses"] = inputResponses });
+            new JsonObject { ["taskId"] = taskId, ["inputResponses"] = inputResponses.DeepClone() }));
 
     public Task<McpReply> CancelAsync(string taskId) =>
-        SendAsync("tasks/cancel", taskId, new JsonObject { ["taskId"] = taskId });
+        RetrySignalFailedAsync(() => SendAsync("tasks/cancel", taskId, new JsonObject { ["taskId"] = taskId }));
+
+    // CNF-016: in broker mode tasks/update and tasks/cancel may end with the retryable error of PRO-075,
+    // which is safe to repeat. Like a client, the suite repeats the call after the stated time, at most
+    // MaxSignalRetries times; the last reply, with the number of retries, is what a test sees.
+    private static async Task<McpReply> RetrySignalFailedAsync(Func<Task<McpReply>> send)
+    {
+        const int MaxSignalRetries = 2;
+        var reply = await send();
+        var retries = 0;
+        for (; retries < MaxSignalRetries && IsSignalFailed(reply, out var retryAfter); retries++)
+        {
+            await Task.Delay(retryAfter, TestContext.Current.CancellationToken);
+            reply = await send();
+        }
+
+        return reply with { SignalRetries = retries };
+    }
+
+    private static bool IsSignalFailed(McpReply reply, out TimeSpan retryAfter)
+    {
+        retryAfter = TimeSpan.Zero;
+        if (reply.Error?.Data is not JsonObject data || (string?)data["reason"] != "signal_failed")
+        {
+            return false;
+        }
+
+        var seconds = data["retryAfterSeconds"]?.GetValue<int>() ?? 5;
+        retryAfter = TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 60));
+        return true;
+    }
 
     public async Task<TaskView> WaitForAsync(
         string taskId, Func<TaskView, bool> condition, string expectation, TimeSpan? deadline = null) =>

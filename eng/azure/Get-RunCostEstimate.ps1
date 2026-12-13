@@ -8,8 +8,9 @@
 #
 # Usage file: {"databases":[{"name":"g1","sku":"S2","hours":0.7}],
 #   "containerApps":[{"name":"app","replicas":3,"vcpu":0.5,"memoryGiB":1,"activeMinutes":45}],
-#   "environmentHours":1,"keyVaultOperations":10000,"containerRegistryDays":1,"runnerMinutes":125}
-#   (keyVaultOperations and containerRegistryDays optional)
+#   "environmentHours":1,"keyVaultOperations":10000,"containerRegistryDays":1,
+#   "serviceBusHours":1,"runnerMinutes":125}
+#   (keyVaultOperations, containerRegistryDays and serviceBusHours optional)
 # Databases are billed per started hour, each separately.
 
 [CmdletBinding()]
@@ -102,6 +103,16 @@ function Get-RunCostEstimate {
         $cost = $regDays * $Prices.containerRegistry.basicPerDay
         $total += $cost
         $lines += [pscustomobject]@{ Item = "container registry Basic ($([math]::Round($regDays, 3)) day)"; Usd = [math]::Round($cost, 4) }
+    }
+    # Service Bus Standard (opt-in, CLD-067): the base charge per started hour; operations stay inside the included ones.
+    $sbHours = 0.0
+    if ($Usage.PSObject.Properties['serviceBusHours']) { $sbHours = [double]$Usage.serviceBusHours }
+    if ($sbHours -gt 0) {
+        if (-not $Prices.PSObject.Properties['serviceBus']) { throw 'No Service Bus price in prices.json.' }
+        $billed = [math]::Ceiling($sbHours)
+        $cost = $billed * $Prices.serviceBus.standardBasePerHour
+        $total += $cost
+        $lines += [pscustomobject]@{ Item = "service bus Standard x $billed h"; Usd = [math]::Round($cost, 4) }
     }
     $runnerMin = [int]$Usage.runnerMinutes
     return [pscustomobject]@{

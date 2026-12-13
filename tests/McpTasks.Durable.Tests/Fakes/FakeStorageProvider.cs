@@ -44,7 +44,11 @@ internal sealed class FakeStorageProvider(CallLog log) : ITaskStorageProvider, I
     public Func<Guid, Task<DeliveryClaimOutcome>> OnClaimDelivery { get; set; } =
         static _ => Task.FromResult(DeliveryClaimOutcome.Claimed);
 
-    public string Name => "fake";
+    public string Name { get; set; } = "fake";
+
+    /// <summary>The admission statistics the read returns; an empty queue by default.</summary>
+    public Func<QueueStatistics> OnStatistics { get; set; } =
+        static () => new QueueStatistics(0, null, 0, 0, DateTimeOffset.UnixEpoch);
 
     public ITaskDialect Dialect => this;
 
@@ -141,7 +145,7 @@ internal sealed class FakeStorageProvider(CallLog log) : ITaskStorageProvider, I
         CancellationToken cancellationToken)
     {
         log.Record(Calls.Statistics, connection);
-        return Task.FromResult(new QueueStatistics(0, null, 0, 0, DateTimeOffset.UnixEpoch));
+        return Task.FromResult(OnStatistics());
     }
 
     public Task<int> MarkDeadInstancesAsync(DbConnection connection, CancellationToken cancellationToken)

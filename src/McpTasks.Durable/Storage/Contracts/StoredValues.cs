@@ -3,8 +3,8 @@ using McpTasks.Durable.Hosting.Contracts;
 namespace McpTasks.Durable.Storage.Contracts;
 
 /// <summary>
-/// The text stored in the status and reason columns. Both providers use these values, so rows mean
-/// the same on either database.
+/// The text stored in the status and reason columns. Every provider uses these values, so stored
+/// tasks mean the same in every store.
 /// </summary>
 /// <remarks>STO-001, STO-004</remarks>
 internal static class StoredValues

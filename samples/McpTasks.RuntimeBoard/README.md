@@ -1,7 +1,7 @@
 # McpTasks.RuntimeBoard
 
 An optional **local** dev tool (REF-014): a live web page with the instances of the sample deployment
-and the tasks running on each. It is not one of the four packages and not in the solution (build it
+and the tasks running on each. It is not one of the five packages and not in the solution (build it
 with its own project file or Dockerfile), and it references no product assembly: it reads the tables
 of architecture §5 with plain SQL.
 

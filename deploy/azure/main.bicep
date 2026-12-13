@@ -1,6 +1,8 @@
 // One CI run (CLD-001): creates the run's resource group, the SQL server and, in stage 2, the Key Vault that
 // wraps the Data Protection key ring (CLD-040) and the hosting. For a developer environment without an external
-// image it also creates the run's container registry (CLD-056, deployRegistry).
+// image it also creates the run's container registry (CLD-056, deployRegistry). Opt-in, off by default (the CI
+// tiers are unchanged): the Service Bus namespace of the signal broker (CLD-067, deployServiceBus), with data roles
+// for the test identity and the app identity (CLD-068).
 // Everything lives in the group, so deleting the group removes everything (eng/azure/Invoke-AzureDown.ps1).
 //   az deployment sub create -l <location> -f main.bicep -p @main.parameters.json
 // Databases are NOT created here: each test phase deploys modules/sql-databases.bicep and deletes it after.
@@ -85,6 +87,26 @@ param keyVaultName string = ''
 @description('Stage 2: name of the RSA key that wraps the Data Protection key ring.')
 param keyName string = 'dataprotection'
 
+@description('Opt-in (CLD-067): a Standard Service Bus namespace with the queues work and signals of the signal broker, local auth off. Off by default. Pass the same value in every deployment of a run.')
+param deployServiceBus bool = false
+
+@description('Service Bus namespace name (6 to 50 characters, globally unique); the scripts derive it from the run ID (Get-ServiceBusName). Required when deployServiceBus is true.')
+param serviceBusName string = ''
+
+@description('Namespace of the deployed sample server (CLD-067): with the hosting and deployServiceBus, the server gets its OWN namespace, never the one of the tests (the Service Bus tests need exclusive use of the leader session). The scripts derive it from the run ID (Get-AppServiceBusName). Required when deployHosting and deployServiceBus are on.')
+param appServiceBusName string = ''
+
+@description('Object ID of the identity that runs the Service Bus tests (the developer\'s own sign-in): it gets the data roles (CLD-068). Empty = none. Not a secret.')
+param dataPrincipalId string = ''
+
+@description('Kind of dataPrincipalId, as Azure RBAC names it.')
+@allowed([
+  'User'
+  'ServicePrincipal'
+  'Group'
+])
+param dataPrincipalType string = 'User'
+
 var tags = union(extraTags, {
   purpose: purpose
   'run-id': runId
@@ -149,13 +171,60 @@ module registryPull 'modules/registry-pull.bicep' = if (deployHosting && deployR
   ]
 }
 
+// The identities with data access (CLD-068): the test identity, and with the hosting the managed identity of the app
+// and the migrate job: the test identity on the test namespace, the managed identity on the app namespace. The module
+// loops over the list (known when it starts).
+var testPrincipals = empty(dataPrincipalId) ? [] : [
+  {
+    id: dataPrincipalId
+    type: dataPrincipalType
+  }
+]
+var appPrincipals = deployHosting ? [
+  {
+    id: keyVault.?outputs.identityPrincipalId ?? ''
+    type: 'ServicePrincipal'
+  }
+] : []
+
+// The namespace of the tests (deployServiceBus).
+module serviceBus 'modules/service-bus.bicep' = if (deployServiceBus) {
+  scope: group
+  name: 'service-bus'
+  params: {
+    location: location
+    tags: tags
+    namespaceName: serviceBusName
+    principals: testPrincipals
+    numberedQueuePairs: 16   // CLD-073: work-1/signals-1 ... work-16/signals-16; the sample server's namespace gets none
+  }
+}
+
+// The namespace of the deployed sample server: its own, so that no test shares the leader session with a running
+// server.
+var appBroker = deployHosting && deployServiceBus
+
+module appServiceBus 'modules/service-bus.bicep' = if (appBroker) {
+  scope: group
+  name: 'service-bus-app'
+  params: {
+    location: location
+    tags: tags
+    namespaceName: appServiceBusName
+    principals: appPrincipals
+  }
+}
+
 module hosting 'modules/container-apps.bicep' = if (deployHosting) {
   scope: group
   name: 'hosting'
+  // The data roles of the identity exist before the app and the job start with the broker: the output used below
+  // makes the hosting wait for the app namespace module.
   dependsOn: [
     registryPull
   ]
   params: {
+    serviceBusNamespace: appServiceBus.?outputs.fullyQualifiedNamespace ?? ''
     registryServer: registry.?outputs.loginServer ?? ''
     location: location
     tags: tags
@@ -190,3 +259,5 @@ output registryLoginServer string = registry.?outputs.loginServer ?? ''
 output keyVaultName string = keyVault.?outputs.vaultName ?? ''
 output keyVaultKeyUri string = keyVault.?outputs.keyUri ?? ''
 output appIdentityClientId string = keyVault.?outputs.identityClientId ?? ''
+output serviceBusNamespace string = serviceBus.?outputs.fullyQualifiedNamespace ?? ''
+output appServiceBusNamespace string = appServiceBus.?outputs.fullyQualifiedNamespace ?? ''

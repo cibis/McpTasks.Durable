@@ -88,6 +88,12 @@ when the host calls `UseDataProtection()`, as the sample does; it keeps its
 key ring in the task database (`mcp_server.data_protection_keys`, created by its `migrate`, which
 grants the role `mcptasks_app` `SELECT` and `INSERT` on it).
 
+## Optional broker
+
+On SQL Server and Azure SQL the instances can use Azure Service Bus instead of polling each other
+through the database: `signal-broker.md`. It is tested in Azure with Azure SQL, and locally with an
+in-memory broker.
+
 ## Tools, clients and logs
 
 The same on both databases: see these sections of `postgresql.md`.

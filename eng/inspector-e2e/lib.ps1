@@ -115,7 +115,8 @@ $script:BoardOn = $false
 $script:AuthOn = $false
 function Get-ProfileArguments([string[]]$Arguments) {
     # The board's and the auth profile are on when requested, and always for 'down' so that their containers are removed too.
-    $p = @('--profile', 'postgres')
+    # compose.e2e.yaml: the e2e override (app1 has 3 running slots, see the file).
+    $p = @('-f', 'compose.yaml', '-f', (Join-Path $script:Root 'compose.e2e.yaml'), '--profile', 'postgres')
     if ($script:BoardOn -or $Arguments -contains 'down') { $p += @('--profile', 'board-postgres') }
     if ($script:AuthOn -or $Arguments -contains 'down') { $p += @('--profile', 'auth') }
     return $p

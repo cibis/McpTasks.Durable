@@ -14,7 +14,7 @@ it is validated locally.
 
 ## Contracts
 - **Owns:** the environment variables the cloud test scripts pass to the test projects (listed in
-  `docs/specs/cloud.md`), the tag names, the resource naming, and the workflow names.
+  `docs/specs/cloud.md`; for the Azure-only broker tier `MCPTASKS_SERVICEBUS_NAMESPACE`, CLD-070), the tag names, the resource naming, and the workflow names.
 - **Uses:** the external-database contract of the SQL Server tests (`MCPTASKS_SQLSERVER_*`, owned by `tests` and
   `conformance`), the sample server's configuration (owned by `reference`).
 
@@ -49,17 +49,26 @@ it is validated locally.
 - **Deployment record** (CLD-057): the subscription-level deployment `mcptasks-<run id>` outlives the group and pins its
   location. `Invoke-AzureDown.ps1` deletes it after the group is gone (missing is fine), `Test-AzureClean.ps1` reports it,
   Start deletes a leftover one of the same environment name and refuses any other. Never read its outputs (SQL password).
+- **Service Bus, opt-in** (CLD-067 to CLD-072, SETUP.md section 23): `modules/service-bus.bicep` (Standard, local
+  auth off, queues `work` and `signals` per SBR-008; the `signals` TTL never below PT10M). A deployed server always
+  gets its own namespace, never the tests' one, and the test steps never run at the same time (exclusive `leader`
+  session). Default off: the CI and the existing tiers never set it. Data roles only (no keys, no connection strings)
+  for the test identity and the managed identity. The sample server always runs on SQL Server; with a namespace it
+  runs with the broker. The broker tier runs only through `Invoke-AzureTier.ps1` with the developer's own login and
+  always drops the environment in `finally`. PostgreSQL never runs in Azure.
 - **Role check** (CLD-058): the object id of the signed-in user is the assignee (`Get-RoleAssigneeCandidates`); advisory only.
 - Teardown runs under `always()`; an hourly sweeper catches the rest; a budget guard fails the run above the
   agreed estimate (CLD-017: default 1.00 USD per run).
 - Never one database per test class: fixed groups only (at most 4), at most 6 databases per run (1 fast + 4 groups + 1 system).
-- PostgreSQL is not used in Azure yet: no PostgreSQL step in the Azure tiers.
+- PostgreSQL is never used in Azure: no PostgreSQL step in any Azure tier.
 - The Azure system stage proves only what the Azure driver runs (LT-L3, CH-15). Never write text that promises
   stop-a-replica, restart-revision, outage or failover scenarios in Azure (CLD-028).
 - **Release pipeline** (`release.yml`, `eng/release/**`): nothing is published by an agent or a script run here;
   the only path to nuget.org is a pushed tag, then the approval of the environment `nuget-publish`.
   `workflow_dispatch` never publishes. Versions below `1.0.0-preview.1` are refused; the minimum is one constant
-  in `eng/release/ReleaseCommon.ps1`, only ever raised. `publish` downloads what `build-test` tested and never
+  in `eng/release/ReleaseCommon.ps1`, only ever raised. The release ships five packages (`McpTasks.Durable`,
+  `.PostgreSql`, `.SqlServer`, `.AzureServiceBus`, `McpTasks.Conformance`): the one list is
+  `$script:PackageIds` in `ReleaseCommon.ps1` (CLD-035); `release.yml` must name the same five. `publish` downloads what `build-test` tested and never
   rebuilds; `id-token: write` only in `publish`, `contents: write` only in `github-release`; no API key anywhere
   (trusted publishing); no repository URL written in a file (the CI passes it); never `pull_request_target`.
 - No credential in any file: `pr.yml` job `secret-scan` and `release.yml` validate run `eng/Test-NoSecrets.ps1`.
@@ -75,11 +84,12 @@ it is validated locally.
   documentation (user decision); no comment or message may point at such instructions.
 
 ## Layout
-`deploy/azure/` Bicep (`main.bicep`, `modules/` including `key-vault.bicep`, `container-registry.bicep`, `registry-pull.bicep`, `foundation/` budget and role), parameter examples, `SETUP.md` (Azure guide for developers: checklist,
+`deploy/azure/` Bicep (`main.bicep`, `modules/` including `key-vault.bicep`, `container-registry.bicep`, `registry-pull.bicep`, `service-bus.bicep`, `foundation/` budget and role), parameter examples, `SETUP.md` (Azure guide for developers: checklist,
 on-demand environment, "Credentials", tests that are not automatic) · `.github/workflows/` (`pr`, `azure`, `azure-sweeper`,
 `release`, `auth-tests`: manual only, CLD-055) · `eng/azure/` helper scripts (bootstrap, cost estimate, verify clean, sweeper, `Test-KeyRingProtected.ps1`; the developer
-environment `Start-AzureEnv.ps1` / `Stop-AzureEnv.ps1` / `Show-AzureEnv.ps1` with `AzureEnvCommon.ps1`; self-test
+environment `Start-AzureEnv.ps1` / `Stop-AzureEnv.ps1` / `Show-AzureEnv.ps1` with `AzureEnvCommon.ps1`; the tier runner
+`Invoke-AzureTier.ps1` (broker); the parity runner `Invoke-AzureParity.ps1` (sqlserver and broker, the same three stages, CLD-073 to CLD-075, SETUP.md section 24); self-test
 `Test-AzureScripts.ps1`; the drift guard `Test-SetupDocs.ps1`, CLD-053) · `eng/release/` release scripts (`Get-ReleaseVersion`, `Test-Packages`,
-`Test-TemplatePackage` (dormant: the template package is deferred, four packages ship in 1.0.0-preview.1), `Wait-NuGetIndex`, `New-ConsumerSmoke`; self-test `Test-ReleaseScripts.ps1`) ·
-`eng/test-azure-fast.ps1` (the Azure fast tier, next to `eng/test-fast.ps1`).
+`Test-TemplatePackage` (dormant: the template package is deferred), `Wait-NuGetIndex`, `New-ConsumerSmoke`; self-test `Test-ReleaseScripts.ps1`; the release list of five packages is `ReleaseCommon.ps1`, CLD-035) ·
+`eng/test-azure-fast.ps1` (the Azure fast tier `-Tier sqlserver`, default; `-Tier broker`; next to `eng/test-fast.ps1`).
 Not owned here: `eng/Test-NoSecrets.ps1`, `.gitleaks.toml`, `.githooks/` (repo level).

@@ -103,6 +103,54 @@ internal sealed class FakeControlStatements(CallLog log) : IControlStatements
         return AfterAsync(HoldCountDueFinishedTasks(connection), count);
     }
 
+    /// <summary>The live instances and the leader; none by default.</summary>
+    public Func<LiveInstances> OnReadLiveInstances { get; set; } =
+        static () => new LiveInstances([], null, DateTimeOffset.UnixEpoch);
+
+    /// <summary>One page of unfinished tasks; gets the cursor and the batch size. None by default.</summary>
+    public Func<Guid?, int, UnfinishedTasksPage> OnReadUnfinishedTasks { get; set; } =
+        static (_, _) => new UnfinishedTasksPage([], DateTimeOffset.UnixEpoch);
+
+    /// <summary>The active row of one task; none by default.</summary>
+    public Func<Guid, UnfinishedTask?> OnReadUnfinishedTask { get; set; } = static _ => null;
+
+    /// <summary>The earliest <c>delete_after</c>; none by default.</summary>
+    public Func<EarliestDeleteAfter> OnReadEarliestDeleteAfter { get; set; } =
+        static () => new EarliestDeleteAfter(null, DateTimeOffset.UnixEpoch);
+
+    public Task<LiveInstances> ReadLiveInstancesAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        log.Record(Calls.ReadLiveInstances, connection);
+        return Task.FromResult(OnReadLiveInstances());
+    }
+
+    public Task<UnfinishedTasksPage> ReadUnfinishedTasksAsync(
+        DbConnection connection,
+        Guid? after,
+        int batchSize,
+        CancellationToken cancellationToken)
+    {
+        log.Record(Calls.ReadUnfinishedTasks, connection, after, batchSize);
+        return Task.FromResult(OnReadUnfinishedTasks(after, batchSize));
+    }
+
+    public Task<UnfinishedTask?> ReadUnfinishedTaskAsync(
+        DbConnection connection,
+        Guid taskId,
+        CancellationToken cancellationToken)
+    {
+        log.Record(Calls.ReadUnfinishedTask, connection, taskId);
+        return Task.FromResult(OnReadUnfinishedTask(taskId));
+    }
+
+    public Task<EarliestDeleteAfter> ReadEarliestDeleteAfterAsync(
+        DbConnection connection,
+        CancellationToken cancellationToken)
+    {
+        log.Record(Calls.ReadEarliestDeleteAfter, connection);
+        return Task.FromResult(OnReadEarliestDeleteAfter());
+    }
+
     private static Task<T> AfterAsync<T>(Task? hold, T value)
     {
         return hold is null ? Task.FromResult(value) : WaitAsync();

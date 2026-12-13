@@ -397,6 +397,55 @@ public sealed class ReaperTests(TestServer server) : IServerTests
             (await db.Admin.RowsAsync("SELECT instance_id FROM mcptasks.instances")).Select(Guid.Parse).Order());
     }
 
+    [Fact]
+    [Trait("Req", "STO-055")]
+    public async Task Sweep_ReturnsTheInstanceThatOwnedEachMovedTask()
+    {
+        await using var db = await CreateAsync(server);
+        var owners = new Dictionary<Guid, Guid>();
+        var number = 0;
+        foreach (var deadReason in new string?[] { "expired", "fenced", null })
+        {
+            var owner = await db.RegisterAsync();
+            for (var i = 0; i < 2; i++)
+            {
+                owners.Add(await ClaimDistinctAsync(db, owner, ++number), owner);
+            }
+
+            if (deadReason is null)
+            {
+                await db.Admin.ExecuteAsync($"DELETE FROM mcptasks.instances WHERE instance_id = '{owner}'");
+            }
+            else
+            {
+                await db.EndInstanceAsync(owner, deadReason);
+            }
+        }
+
+        var swept = await SweepAsync(db, Request);
+
+        Assert.Equal(owners.Keys.Order(), swept.Tasks.Select(task => task.TaskId).Order());
+        Assert.All(swept.Tasks, task => Assert.Equal(owners[task.TaskId], task.InstanceId));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-055")]
+    public async Task Expire_ReturnsTheOwningInstanceOfClaimedTasksAndNoneForQueuedOnes()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var working = await ClaimDistinctAsync(db, owner, 1);
+        var waiting = await ClaimDistinctAsync(db, owner, 2);
+        await db.AskAsync(waiting, owner, Guid.NewGuid());
+        var queued = await db.EnqueueAsync("subject-3", "tool-3");
+        await db.SetTimeAsync("active_tasks", "expires_at", -1);
+
+        var moved = await ExpireAsync(db, Request);
+
+        Assert.Equal(new[] { working, waiting, queued }.Order(), moved.Select(task => task.TaskId).Order());
+        Assert.All(moved, task => Assert.Equal(task.TaskId == queued ? (Guid?)null : owner, task.InstanceId));
+    }
+
     private static async Task<Guid> OwnerWithTasksAsync(ProviderDatabase db, int tasks)
     {
         var owner = await db.RegisterAsync();

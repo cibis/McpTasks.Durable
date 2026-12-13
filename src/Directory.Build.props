@@ -5,10 +5,10 @@
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- The first published version is 1.0.0-preview.1; nothing is published before it. Releases pass
+    <!-- The first published version was 1.0.0-preview.1; nothing below it is published. Releases pass
          -p:Version=<tag version> (eng/release); the minimum is enforced in eng/release/ReleaseCommon.ps1. -->
     <VersionPrefix>1.0.0</VersionPrefix>
-    <VersionSuffix>preview.1</VersionSuffix>
+    <VersionSuffix>preview.2</VersionSuffix>
     <Authors>McpTasks contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>

@@ -17,6 +17,9 @@
 # condition, CLD-044; for a developer see SETUP.md section 20.2).
 # In the hosting deployment the app and the migrate job use the admin login of the ephemeral test
 # database; these scripts do not set up a separate application login.
+# Opt-in, never used by the CI: -DeployServiceBus adds the Service Bus namespace (CLD-067; with -DeployHosting the
+# sample server runs with the signal broker on its own namespace, CLD-069), and -DataPrincipalId gives the test
+# identity its data roles (CLD-068).
 
 [CmdletBinding()]
 param(
@@ -45,6 +48,13 @@ param(
     # value to every deployment of an environment, so that a repeated deployment writes identical tags. Empty (the CI
     # default) = the template computes it from the deployment time.
     [ValidatePattern('^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)?$')][string]$ExpiresAt = '',
+    # Opt-in (CLD-067 to CLD-069), never passed by the CI: the Service Bus namespace (name Get-ServiceBusName) of the
+    # run. Pass the same switch in every deployment of a run.
+    [switch]$DeployServiceBus,
+    # The identity that runs the Service Bus tests gets their data roles (object id, not a secret).
+    # (A dry run also accepts a placeholder such as <your object id>.)
+    [string]$DataPrincipalId = '',
+    [ValidateSet('User', 'ServicePrincipal', 'Group')][string]$DataPrincipalType = 'User',
     [switch]$DryRun
 )
 
@@ -60,6 +70,9 @@ if ($DeployHosting) {
     if ($AllowedIpRanges.Count -lt 1) { throw 'DeployHosting needs -AllowedIpRanges: the sample server has no authentication.' }
     if ($Database -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$') { throw 'DeployHosting needs -Database (an existing database of this run).' }
 }
+if ($DataPrincipalId -and -not $DryRun -and $DataPrincipalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
+    throw "-DataPrincipalId '$DataPrincipalId' is not an object id (GUID)."
+}
 
 $template = Join-Path $repoRoot 'deploy/azure/main.bicep'
 if ($DryRun) {
@@ -67,6 +80,11 @@ if ($DryRun) {
     if ($CreateRegistry) {
         Write-Host "[dry-run] container registry $($names.Registry) (Basic, admin user disabled, no anonymous pull)$(if ($DeployHosting) { '; role AcrPull for the managed identity; the app and the migrate job pull with that identity' })"
     }
+    if ($DeployServiceBus) {
+        Write-Host "[dry-run] Service Bus namespace $($names.ServiceBus) (Standard, local auth off), queues work and signals; roles Azure Service Bus Data Sender and Data Receiver for $(if ($DataPrincipalId) { "the test identity $DataPrincipalId ($DataPrincipalType)" } else { 'no test identity' })"
+        if ($DeployHosting) { Write-Host "[dry-run] Service Bus namespace $($names.AppServiceBus) of the sample server (its own, never used by the tests), the same queues; the same roles for the managed identity" }
+    }
+    if ($DeployHosting) { Write-Host "[dry-run] sample server provider sqlserver$(if ($DeployServiceBus) { ", with the signal broker on $($names.AppServiceBus)" })" }
     Write-Host "[dry-run] parameter expiresAt = '$ExpiresAt'$(if (-not $ExpiresAt) { ' (empty: the template computes expires from the deployment time)' })"
     Invoke-Az -DryRun -Arguments @('deployment', 'sub', 'create', '--name', $names.Deployment,
         '--location', $Location, '--template-file', $template, '--parameters', '@<temporary parameter file>')
@@ -114,6 +132,11 @@ $parameters = [ordered]@{
     terminationGracePeriodSeconds = @{ value = $TerminationGracePeriodSeconds }
     # Stage 2 creates a Key Vault named from the run ID (so teardown can find it soft-deleted, CLD-043).
     keyVaultName            = @{ value = $names.KeyVault }
+    deployServiceBus        = @{ value = [bool]$DeployServiceBus }
+    serviceBusName          = @{ value = $(if ($DeployServiceBus) { $names.ServiceBus } else { '' }) }
+    appServiceBusName       = @{ value = $(if ($DeployServiceBus -and $DeployHosting) { $names.AppServiceBus } else { '' }) }
+    dataPrincipalId         = @{ value = $DataPrincipalId }
+    dataPrincipalType       = @{ value = $DataPrincipalType }
 }
 $doc = [ordered]@{
     '$schema'      = 'https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentParameters.json#'

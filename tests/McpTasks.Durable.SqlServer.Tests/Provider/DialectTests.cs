@@ -113,17 +113,24 @@ public sealed class DialectTests(SqlServerServer server) : IServerTests
 
     [Fact]
     [Trait("Req", "SQL-002")]
+    [Trait("Req", "SQL-017")]
     public async Task Move_OfATaskWithTimesAfterNow_StoresNoNegativeDuration()
     {
         await using var db = await CreateAsync(server);
         await db.ClaimNewAsync(await db.RegisterAsync());
         var task = Guid.Parse((await db.Admin.RowsAsync("SELECT task_id FROM mcptasks.active_tasks"))[0]);
-        await db.SetTimeAsync("active_tasks", "queued_at", 120);
-        await db.SetTimeAsync("active_tasks", "claimed_at", 60);
+        // In order (as the claim stores them, SQL-017), both after the clock.
+        await db.SetTimeAsync("active_tasks", "created_at", 60);
+        await db.SetTimeAsync("active_tasks", "queued_at", 60);
+        await db.SetTimeAsync("active_tasks", "claimed_at", 120);
 
         await db.MoveAsync(task);
 
-        Assert.Equal(["0|0"], await db.Admin.RowsAsync("SELECT queued_ms, run_ms FROM mcptasks.finished_tasks"));
+        // ended_at is the claim time, the latest of the three: queued 60 s, run 0 s.
+        Assert.Equal(0, await db.Admin.ScalarAsync<long>("SELECT run_ms FROM mcptasks.finished_tasks"));
+        Assert.InRange(
+            await db.Admin.ScalarAsync<long>("SELECT queued_ms FROM mcptasks.finished_tasks"), 59_000, 61_000);
+        Assert.InRange(await db.SecondsFromNowAsync("finished_tasks", "ended_at"), 110, 121);
     }
 
     [Theory]

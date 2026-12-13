@@ -2,17 +2,25 @@
 # Windows PowerShell 5.1 and PowerShell 7. Nothing here touches the network.
 
 # The lowest version the release pipeline accepts (CLD-030). It is only ever RAISED, here and nowhere else:
-# the first public release is 1.0.0-preview.1, and nothing below it (0.x, 1.0.0-alpha.*, 1.0.0-beta.*,
+# the first public release was 1.0.0-preview.1, and nothing below it (0.x, 1.0.0-alpha.*, 1.0.0-beta.*,
 # 1.0.0-preview.0) may be tagged or published. Raise it by editing this one line in a reviewed change.
 $script:MinimumReleaseVersion = '1.0.0-preview.1'
 
-# The ONE list of release packages, in dependency order (core first, then the providers, the suite).
-# 1.0.0-preview.1 ships these four. Every one carries a symbols package (snupkg).
+# The ONE list of release packages, in dependency order (core first, then the provider-style packages: the
+# two stores and the signal broker, each depending on the core with the exact range [version]; the suite last).
+# The release ships these five. Every one carries a symbols package (snupkg).
 $script:PackageIds = @(
     'McpTasks.Durable',
     'McpTasks.Durable.PostgreSql',
     'McpTasks.Durable.SqlServer',
+    'McpTasks.Durable.AzureServiceBus',
     'McpTasks.Conformance'
+)
+# The packages that depend on the core with the exact range [version] (CLD-035).
+$script:ProviderPackageIds = @(
+    'McpTasks.Durable.PostgreSql',
+    'McpTasks.Durable.SqlServer',
+    'McpTasks.Durable.AzureServiceBus'
 )
 # Packages deferred to a later preview. Currently EMPTY on purpose. The template package 'McpTasks.Templates'
 # is not released yet (REF-001 deferred; its project is IsPackable=false). To re-enable it: make the project

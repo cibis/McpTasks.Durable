@@ -1,3 +1,4 @@
+using McpTasks.Durable.AzureServiceBus;
 using McpTasks.Durable.Hosting.Contracts;
 using McpTasks.Durable.PostgreSql;
 using McpTasks.Durable.SqlServer;
@@ -17,7 +18,7 @@ var instance = new SampleInstance(
             : Environment.MachineName);
 builder.Services.AddSingleton(instance);
 
-// REF-013: the database is chosen by configuration.
+// REF-013, REF-040: the database is chosen by configuration.
 var provider = builder.Configuration["Tasks:Provider"] ?? "postgresql";
 var sqlServer = string.Equals(provider, "sqlserver", StringComparison.OrdinalIgnoreCase);
 if (!sqlServer && !string.Equals(provider, "postgresql", StringComparison.OrdinalIgnoreCase))
@@ -26,12 +27,42 @@ if (!sqlServer && !string.Equals(provider, "postgresql", StringComparison.Ordina
         $"Tasks:Provider '{provider}' is not supported by this sample. Use 'postgresql' or 'sqlserver'.");
 }
 
+// REF-040: the optional Service Bus broker replaces the polling between instances. It signs in
+// with the managed identity or the developer's own sign-in.
+var serviceBusNamespace = builder.Configuration["ServiceBus:Namespace"];
+if (!string.IsNullOrWhiteSpace(serviceBusNamespace))
+{
+    // Blank or unset queue names keep the defaults `work` and `signals`.
+    var workQueue = builder.Configuration["ServiceBus:WorkQueueName"];
+    var signalQueue = builder.Configuration["ServiceBus:SignalQueueName"];
+    builder.Services.AddMcpTasksAzureServiceBus(
+        serviceBusNamespace.Trim(),
+        AzureIdentity.Credential(builder.Configuration),
+        o =>
+        {
+            if (!string.IsNullOrWhiteSpace(workQueue))
+            {
+                o.WorkQueueName = workQueue.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(signalQueue))
+            {
+                o.SignalQueueName = signalQueue.Trim();
+            }
+        });
+}
+
 builder.Services
     .AddMcpServer()
     .WithHttpTransport(o => o.Stateless = true)
     .WithTools<SampleTools>()
     .WithDurableTasks(o =>
     {
+        o.InstanceLabels.TryAdd("name", instance.Name);
+
+        // Stored requests are encrypted with the key ring below.
+        o.UseDataProtection();
+
         // Every other option binds from the Tasks section inside the library.
         var connectionString = RequiredConnectionString(builder.Configuration);
         var control = builder.Configuration.GetConnectionString("TasksControl");
@@ -56,11 +87,6 @@ builder.Services
         {
             o.UsePostgreSql(connectionString);
         }
-
-        o.InstanceLabels.TryAdd("name", instance.Name);
-
-        // Stored requests are encrypted with the key ring below.
-        o.UseDataProtection();
     });
 
 // The host must wait at least as long as the grace period the library drains within. Read from
@@ -73,7 +99,7 @@ builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSe
 // REF-026: optionally wrapped with an Azure Key Vault key; a malformed key id stops the start (REF-027).
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName(sample.DataProtectionApplicationName);
 var keysProtected = KeyRingProtection.Apply(dataProtection, builder.Configuration);
-builder.Services.AddSingleton(services =>
+builder.Services.AddSingleton<IKeyRingStore>(services =>
 {
     var connectionString = RequiredConnectionString(services.GetRequiredService<IConfiguration>());
     return sqlServer
@@ -82,7 +108,7 @@ builder.Services.AddSingleton(services =>
 });
 builder.Services
     .AddOptions<KeyManagementOptions>()
-    .Configure<DatabaseKeyRing>((o, keyRing) => o.XmlRepository = keyRing);
+    .Configure<IKeyRingStore>((o, keyRing) => o.XmlRepository = keyRing);
 
 if (sample.TrustOwnerHeader)
 {

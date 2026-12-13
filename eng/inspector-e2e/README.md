@@ -78,7 +78,9 @@ folders older than 7 days, or `-All`).
 adds or removes a signing key in the test Keycloak (see below).
 
 The failure scenarios need at least two instances. The client's own instance (`app1` for client 1) is never the
-one that is killed or stopped.
+one that is killed or stopped. In this environment `app1` has 3 running slots (`compose.e2e.yaml`, added to every
+`docker compose` call of these scripts). An instance claims the tasks it enqueues itself first, so the limit is what
+makes some of client 1's tasks run on another instance.
 
 To run the same checks yourself, step by step, see [MANUAL-TESTS.md](MANUAL-TESTS.md).
 

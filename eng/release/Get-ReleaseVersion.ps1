@@ -2,8 +2,8 @@
 # version (ReleaseCommon.ps1), a CHANGELOG section for it. Prints the result; with -GitHubOutput appends
 # version, tag, prerelease to $GITHUB_OUTPUT; with -NotesFile writes that version's CHANGELOG section.
 #
-#   powershell -File eng/release/Get-ReleaseVersion.ps1 -Tag v1.0.0-preview.1 [-ChangelogPath CHANGELOG.md] [-NotesFile notes.md] [-GitHubOutput]
-#   powershell -File eng/release/Get-ReleaseVersion.ps1 -Version 1.0.0-preview.1
+#   powershell -File eng/release/Get-ReleaseVersion.ps1 -Tag v1.0.0-preview.2 [-ChangelogPath CHANGELOG.md] [-NotesFile notes.md] [-GitHubOutput]
+#   powershell -File eng/release/Get-ReleaseVersion.ps1 -Version 1.0.0-preview.2
 #
 # Nothing here touches the network.
 

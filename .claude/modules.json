@@ -95,6 +95,15 @@
         "docs/specs/sqlserver.md"
       ]
     },
+    "servicebus": {
+      "kind": "implementation",
+      "summary": "Azure Service Bus signal broker: work wake-ups and targeted signals behind IMcpTaskSignalBroker. Tested on Azure only.",
+      "start": "src/McpTasks.Durable.AzureServiceBus/CLAUDE.md",
+      "owns": [
+        "src/McpTasks.Durable.AzureServiceBus/**",
+        "docs/specs/servicebus.md"
+      ]
+    },
     "reference": {
       "kind": "implementation",
       "summary": "dotnet new template, sample server, Docker Compose, user guides.",
@@ -137,7 +146,8 @@
       "owns": [
         "tests/McpTasks.Durable.Tests/**",
         "tests/McpTasks.Durable.PostgreSql.Tests/**",
-        "tests/McpTasks.Durable.SqlServer.Tests/**"
+        "tests/McpTasks.Durable.SqlServer.Tests/**",
+        "tests/McpTasks.Durable.AzureServiceBus.Tests/**"
       ]
     },
     "system-tests": {

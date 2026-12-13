@@ -39,9 +39,10 @@ internal interface IInstanceState
 
     /// <summary>
     /// The last leader check found this instance to be the leader. False while the instance is not
-    /// active, and after a failed leader step. Two instances may both see true for one tick.
+    /// active, and after a failed leader step. Two instances may both see true for one tick; with the
+    /// scheduled leader of broker mode, until the old leader's next read of the live instances.
     /// </summary>
-    /// <remarks>CTL-030</remarks>
+    /// <remarks>CTL-030, CTL-059</remarks>
     public bool IsLeader { get; }
 
     /// <summary>
@@ -59,9 +60,12 @@ internal interface IInstanceState
     public long? HeartbeatThreadLastTick { get; }
 
     /// <summary>
-    /// When the control plane last got an answer from the database. Null if it never has.
+    /// When the control plane last got an answer from the database. Null if it never has. In broker
+    /// mode, while the broker is reported unreachable, no later than the start of that outage, and
+    /// null from each registration until the broker coordinator has subscribed for it, so the
+    /// instance is not ready.
     /// </summary>
-    /// <remarks>CTL-015</remarks>
+    /// <remarks>CTL-015, CTL-055, CTL-070</remarks>
     public long? DatabaseLastReachable { get; }
 
     /// <summary>

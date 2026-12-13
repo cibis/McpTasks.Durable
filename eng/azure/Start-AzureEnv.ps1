@@ -7,6 +7,12 @@
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -DryRun                 # prints every az command, creates nothing
 #
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting -WithBoard   # also the runtime board on http://127.0.0.1:18090
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -WithServiceBus              # also a Service Bus namespace (CLD-068)
+#
+# -WithServiceBus: a Standard Service Bus namespace for the tests (queues work and signals), local auth off; you get
+# its data roles (your object id, from Microsoft Graph or -DataPrincipalId). With hosting, the sample server runs with
+# the signal broker on a SECOND namespace of its own (the tests need exclusive use of the leader session). Not a
+# secret: the namespace is saved in the secrets file and printed as a load line.
 #
 # -WithBoard (hosting only, CLD-060): after the app is up, creates the read-only SQL user mcptasks_board on the task
 # database `app` (generated password, never printed, only in the secrets file under `board`), and starts the runtime
@@ -43,6 +49,11 @@ param(
     [string]$AllowedIpRange = '',
     [switch]$WithBoard,
     [ValidateRange(1024, 65535)][int]$BoardPort = 18090,
+    # Opt-in (CLD-068, CLD-069): the Service Bus namespace of the environment, with its data roles for you (and, with
+    # hosting, the sample server's own namespace with the roles for the managed identity).
+    [switch]$WithServiceBus,
+    # Your object id, when Microsoft Graph cannot be read (az ad signed-in-user show --query id --output tsv). Not a secret.
+    [string]$DataPrincipalId = '',
     [switch]$Yes,
     [switch]$DryRun
 )
@@ -65,7 +76,8 @@ if ($profileName -eq 'hosting' -and $Image) {
 }
 if ($profileName -ne 'hosting') { $Image = '' }
 $prices = Get-EnvPrices
-$plan = Get-EnvPlan -Name $Name -ProfileName $profileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $prices -Registry:$buildImage
+$plan = Get-EnvPlan -Name $Name -ProfileName $profileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $prices -Registry:$buildImage `
+    -ServiceBus:$WithServiceBus
 $secretsPath = Get-EnvSecretsPath -Name $Name
 $names = $plan.Names
 $runId = $plan.RunId
@@ -74,13 +86,17 @@ if ($buildImage) { $Image = Get-EnvImageReference -LoginServer "$($names.Registr
 # 2. Prerequisites.
 if ($DryRun) { Write-Host '[dry-run] nothing is created and no az command is run; the commands below are what a real run does.' }
 Write-Host '== prerequisites'
-$pre = Test-EnvPrerequisites -ProfileName $profileName -Subscription $Subscription -DryRun:$DryRun -Registry:$buildImage
+$pre = Test-EnvPrerequisites -ProfileName $profileName -Subscription $Subscription -DryRun:$DryRun -Registry:$buildImage -ServiceBus:$WithServiceBus
 foreach ($w in $pre.Warnings) { Write-Host "WARNING: $w" }
 if ($pre.Errors.Count -gt 0) {
     $pre.Errors | ForEach-Object { Write-Host "ERROR: $_" }
     throw "Prerequisites not met ($($pre.Errors.Count)). Nothing was created."
 }
 $account = $pre.Account
+# The test identity of the Service Bus data roles: you (CLD-068).
+$dataPrincipal = [pscustomobject]@{ Id = ''; Type = 'User' }
+if ($WithServiceBus) { $dataPrincipal = Get-EnvDataPrincipal -Account $account -Override $DataPrincipalId -DryRun:$DryRun }
+$svcArgs = @{ DeployServiceBus = [bool]$WithServiceBus; DataPrincipalId = $dataPrincipal.Id; DataPrincipalType = $dataPrincipal.Type }
 if ($WithBoard) {
     $boardErrors = @(Test-BoardPrerequisites)
     foreach ($e in $boardErrors) { Write-Host "$(if ($DryRun) { 'WARNING' } else { 'ERROR' }): $e" }
@@ -146,8 +162,8 @@ try {
 
     Write-Host "== 1. resource group and SQL server$(if ($buildImage) { ' and container registry' })"
     & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
-        -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -CreateRegistry:$buildImage -DryRun:$DryRun
-    if ($DryRun) { Write-Host "[dry-run] read the server name, admin login$(if ($buildImage) { ' and the registry login server' }) from the deployment outputs (az deployment sub show), write the secrets file" }
+        -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -CreateRegistry:$buildImage @svcArgs -DryRun:$DryRun
+    if ($DryRun) { Write-Host "[dry-run] read the server name, admin login$(if ($buildImage) { ' and the registry login server' })$(if ($WithServiceBus) { ', the Service Bus namespace' }) from the deployment outputs (az deployment sub show), write the secrets file" }
     else {
         $o = Get-RunDeploymentOutputs $runId
         $doc = [ordered]@{
@@ -161,7 +177,14 @@ try {
             $Image = Get-EnvImageReference -LoginServer $loginServer -RunId $runId
             $doc['registry'] = [ordered]@{ name = [string]$o.registryName.value; loginServer = $loginServer; image = $Image }   # not secrets
         }
-        if ($profileName -eq 'hosting') { $doc['appDatabase'] = [ordered]@{ name = 'app'; connectionString = (New-EnvConnectionString $o.sqlServerFqdn.value 'app' $o.sqlAdminLogin.value $password) } }
+        # Not a secret: the namespace (the tests reach it with your az login, CLD-070).
+        if ($WithServiceBus) {
+            # namespace: the tests'; appNamespace: the sample server's own (hosting), never handed to the tests.
+            $doc['serviceBus'] = [ordered]@{ namespace = [string]$o.serviceBusNamespace.value }
+            if ($profileName -eq 'hosting') { $doc['serviceBus']['appNamespace'] = [string]$o.appServiceBusNamespace.value }
+        }
+        if ($profileName -eq 'hosting') { $doc['appName'] = 'ca-sample' }
+        if ($profileName -eq 'hosting') { $doc['appDatabase'] =[ordered]@{ name = 'app'; connectionString = (New-EnvConnectionString $o.sqlServerFqdn.value 'app' $o.sqlAdminLogin.value $password) } }
         $how = Save-EnvSecrets -Path $secretsPath -Document $doc
         Write-Host "Secrets file written ($how)."
     }
@@ -183,14 +206,14 @@ try {
         $global:LASTEXITCODE = 0
         & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
             -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -AllowAzureServices -DeployHosting -SkipApp `
-            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app -DryRun:$DryRun
+            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app @svcArgs -DryRun:$DryRun
         Write-Host '== 5. migrate'
         & "$PSScriptRoot/Invoke-AzureMigrate.ps1" -RunId $runId -DryRun:$DryRun
         if (-not $DryRun -and $LASTEXITCODE -ne 0) { throw 'The migrate job failed.' }
         Write-Host '== 6. sample server'
         & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
             -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -AllowAzureServices -DeployHosting `
-            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app -DryRun:$DryRun
+            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app @svcArgs -DryRun:$DryRun
         if ($DryRun) { Write-Host '[dry-run] wait until <base url>/health/ready answers 200 (Wait-AzureApp.ps1)' }
         else {
             $global:LASTEXITCODE = 0
@@ -235,6 +258,12 @@ Write-Host "  $secretsPath"
 Write-Host 'Load a database into the SQL Server tests (external mode) in PowerShell; nothing secret is printed:'
 Get-EnvLoadCommands -Path $secretsPath -Count @($plan.TestDatabases).Count | ForEach-Object { Write-Host "  $_" }
 Write-Host '  .\eng\test-azure-fast.ps1          # SQL Server conformance against that database'
+if ($WithServiceBus) {
+    Write-Host 'Load the Service Bus namespace (not a secret; the tests sign in with your az login):'
+    Get-EnvServiceLoadCommands -Path $secretsPath -ServiceBus:$WithServiceBus | ForEach-Object { Write-Host "  $_" }
+    Write-Host '  .\eng\test-azure-fast.ps1 -Tier broker   # Service Bus broker tests'
+    Write-Host '  (a fresh data role can need some minutes before the first request is allowed)'
+}
 if ($profileName -eq 'hosting') {
     $shown = if ($baseUrl) { $baseUrl } else { '<https url of the sample server, printed by a real run>' }
     Write-Host "Sample server: $shown   (reachable only from: $range)"

@@ -2,8 +2,8 @@
 # (CLD-033). With -Build it restores and builds it (the restore reads nuget.org, or -Source). With -DryRun it
 # writes nothing and reads nothing. It never publishes anything.
 #
-#   powershell -File eng/release/New-ConsumerSmoke.ps1 -OutputDir <empty temp dir> -Version 1.0.0-preview.1 [-Source <feed>] [-Build]
-#   powershell -File eng/release/New-ConsumerSmoke.ps1 -OutputDir <dir> -Version 1.0.0-preview.1 -DryRun
+#   powershell -File eng/release/New-ConsumerSmoke.ps1 -OutputDir <empty temp dir> -Version 1.0.0-preview.2 [-Source <feed>] [-Build]
+#   powershell -File eng/release/New-ConsumerSmoke.ps1 -OutputDir <dir> -Version 1.0.0-preview.2 -DryRun
 
 [CmdletBinding()]
 param(
@@ -35,7 +35,9 @@ $refs
 </Project>
 "@
     # Only names that must exist in the public API are used, so the build proves the packages are usable.
+    # Nothing connects: the Service Bus names are only compiled (nameof, typeof), never called.
     $program = @'
+using McpTasks.Durable.AzureServiceBus;
 using McpTasks.Durable.Hosting.Contracts;
 using McpTasks.Durable.PostgreSql;
 using McpTasks.Durable.SqlServer;
@@ -43,6 +45,8 @@ using McpTasks.Durable.SqlServer;
 Console.WriteLine(typeof(DurableTasksOptions).Assembly.GetName().Version);
 Console.WriteLine(nameof(PostgreSqlDurableTasksOptionsExtensions.UsePostgreSql));
 Console.WriteLine(nameof(SqlServerDurableTasksOptionsExtensions.UseSqlServer));
+Console.WriteLine(nameof(AzureServiceBusServiceCollectionExtensions.AddMcpTasksAzureServiceBus));
+Console.WriteLine(new AzureServiceBusBrokerOptions().WorkQueueName);
 '@
     $config = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -59,7 +63,7 @@ Console.WriteLine(nameof(SqlServerDurableTasksOptionsExtensions.UseSqlServer));
 if ($MyInvocation.InvocationName -ne '.') {
     if (-not $Version) { throw 'Give -Version.' }
     if (-not $OutputDir) { throw 'Give -OutputDir.' }
-    if (@($PackageIds).Count -eq 0) { $PackageIds = @($script:SymbolPackageIds) }   # the four libraries; the template is installed, not referenced
+    if (@($PackageIds).Count -eq 0) { $PackageIds = @($script:SymbolPackageIds) }   # the five libraries; the template is installed, not referenced
     $files = New-ConsumerSmokeFiles -Version $Version -Source $Source -PackageIds $PackageIds
     if ($DryRun) {
         Write-Host "[dry-run] would write $($files.Keys -join ', ') to $OutputDir for version $Version and packages $($PackageIds -join ', ')"

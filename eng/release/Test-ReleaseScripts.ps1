@@ -108,11 +108,17 @@ Assert-True (-not (Test-VersionInIndex '{"versions":["1.0.0-preview.10"]}' '1.0.
 Assert-True (-not (Test-VersionInIndex '' '1.0.0')) 'an empty index (package not found) lists nothing'
 Assert-True (-not (Test-VersionInIndex '{}' '1.0.0')) 'an index without versions lists nothing'
 $c = Invoke-Child (Join-Path $PSScriptRoot 'Wait-NuGetIndex.ps1') @('-Version', '1.0.0-preview.1', '-Mode', 'Present', '-DryRun')
-Assert-True ($c.Exit -eq 0 -and ([regex]::Matches($c.Output, '\[dry-run\]')).Count -eq 4) 'dry run names the four packages and reads nothing'
+Assert-True ($c.Exit -eq 0 -and ([regex]::Matches($c.Output, '\[dry-run\]')).Count -eq 5) 'dry run names the five packages and reads nothing'
+Assert-True ($c.Output -match 'mcptasks\.durable\.azureservicebus/') 'dry run names the Service Bus package'
 
 Write-Host '== consumer smoke project'
 $files = New-ConsumerSmokeFiles -Version '1.0.0-preview.1' -Source 'https://api.nuget.org/v3/index.json' -PackageIds $script:SymbolPackageIds
 Assert-True ($files['Consumer.csproj'] -match 'Include="McpTasks.Durable.SqlServer" Version="\[1\.0\.0-preview\.1\]"') 'exact version references'
+foreach ($id in $script:PackageIds) {
+    Assert-True ($files['Consumer.csproj'] -match ('Include="' + [regex]::Escape($id) + '" Version="\[1\.0\.0-preview\.1\]"')) "the consumer references $id by exact version"
+}
+Assert-True ($files['Program.cs'] -match 'nameof\(AzureServiceBusServiceCollectionExtensions\.AddMcpTasksAzureServiceBus\)') 'the consumer compiles against the Service Bus public API'
+Assert-True ($files['Program.cs'] -notmatch '\.AddMcpTasksAzureServiceBus\(' -and $files['Program.cs'] -notmatch 'TokenCredential') 'the consumer never calls Service Bus (compile only, no connection)'
 Assert-True ($files['Consumer.csproj'] -notmatch 'McpTasks.Templates') 'the template package is not referenced (deferred)'
 Assert-True ($files['NuGet.config'] -match '<clear />') 'the feed configuration clears inherited sources'
 $smokeDir = Join-Path $temp 'smoke'
@@ -153,7 +159,7 @@ function New-FakeSet([string]$Name, [string]$Version, [hashtable]$Override = @{}
     foreach ($id in $script:PackageIds) {
         if ($Skip -contains $id) { continue }
         $opt = @{}
-        if ($id -like '*PostgreSql' -or $id -like '*SqlServer') { $opt.Deps = "<dependency id=`"McpTasks.Durable`" version=`"[$Version]`" />" }
+        if ($script:ProviderPackageIds -ccontains $id) { $opt.Deps = "<dependency id=`"McpTasks.Durable`" version=`"[$Version]`" />" }
         if ($Override.ContainsKey($id)) { foreach ($k in $Override[$id].Keys) { $opt[$k] = $Override[$id][$k] } }
         New-FakePackage $dir $id $Version $opt
         if ($script:SymbolPackageIds -contains $id -and $SkipSymbols -notcontains $id) { New-FakePackage $dir $id $Version @{} 'snupkg' }
@@ -170,7 +176,7 @@ function Has-Problem($r, [string]$Pattern) { return (@($r.Problems | Where-Objec
 $v = '1.0.0-preview.1'
 $r = Test-Folder (New-FakeSet 'good' $v) $v
 Assert-True ($r.Problems.Count -eq 0) "a good set passes ($($r.Problems -join '; '))"
-Assert-True (@($r.Notes | Where-Object { $_ -match 'exact' }).Count -eq 2) 'the notes report the provider dependency range as exact'
+Assert-True (@($r.Notes | Where-Object { $_ -match 'exact' }).Count -eq 3) 'the notes report the dependency range of the three provider-style packages as exact'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'good2' $v) '1.0.0') 'not the expected') 'a different expected version fails'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'missing' $v @{} @() @('McpTasks.Conformance'))) 'missing package McpTasks.Conformance') 'a missing package fails'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'nosym' $v @{} @('McpTasks.Durable'))) 'missing symbols package McpTasks.Durable') 'a missing snupkg fails'
@@ -188,6 +194,10 @@ Assert-True (Has-Problem (Test-Folder (New-FakeSet 'local2' '0.0.0-local.1') '' 
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'local3' '0.1.0') '' $true) 'lower than the minimum') 'only 0.0.0-local.N is accepted with -Local'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'nodesc' $v @{ 'McpTasks.Conformance' = @{ NoDescription = $true } })) 'SDK default') 'the default description fails'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'open' $v @{ 'McpTasks.Durable.SqlServer' = @{ Deps = '<dependency id="McpTasks.Durable" version="1.0.0-preview.1" />' } })) 'expected the exact range') 'an open provider range fails'
+Assert-True (Has-Problem (Test-Folder (New-FakeSet 'opensb' $v @{ 'McpTasks.Durable.AzureServiceBus' = @{ Deps = '<dependency id="McpTasks.Durable" version="1.0.0-preview.1" />' } })) 'McpTasks.Durable.AzureServiceBus: the dependency on McpTasks.Durable') 'an open Service Bus range fails'
+Assert-True (Has-Problem (Test-Folder (New-FakeSet 'nocoresb' $v @{ 'McpTasks.Durable.AzureServiceBus' = @{ Deps = '<dependency id="Azure.Messaging.ServiceBus" version="7.0.0" />' } })) 'McpTasks.Durable.AzureServiceBus: no dependency on McpTasks.Durable') 'a Service Bus package without the core dependency fails'
+Assert-True (Has-Problem (Test-Folder (New-FakeSet 'missingsb' $v @{} @() @('McpTasks.Durable.AzureServiceBus'))) 'missing package McpTasks.Durable.AzureServiceBus') 'a missing Service Bus package fails'
+Assert-True (Has-Problem (Test-Folder (New-FakeSet 'nosymsb' $v @{} @('McpTasks.Durable.AzureServiceBus'))) 'missing symbols package McpTasks.Durable.AzureServiceBus') 'a missing Service Bus snupkg fails'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'nocore' $v @{ 'McpTasks.Durable.PostgreSql' = @{ Deps = '<dependency id="Npgsql" version="9.0.0" />' } })) 'no dependency on McpTasks.Durable') 'a provider without the core dependency fails'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'driver' $v @{ 'McpTasks.Durable' = @{ Deps = '<dependency id="Npgsql" version="9.0.0" />' } })) 'database driver') 'a driver in the core package fails'
 Assert-True (Has-Problem (Test-Folder (New-FakeSet 'claude' $v @{ 'McpTasks.Durable' = @{ Entries = @{ 'Hosting/CLAUDE.md' = 'x' } } })) 'CLAUDE.md') 'CLAUDE.md in a package fails'
@@ -250,16 +260,22 @@ foreach ($f in Get-ChildItem (Join-Path $repo '.github/workflows') -Filter *.yml
 }
 Assert-True $yamlOk 'no tab characters in the workflow files'
 
-Write-Host '== release list: four packages, the template deferred (CLD-035)'
-Assert-True ($script:PackageIds.Count -eq 4 -and $script:SymbolPackageIds.Count -eq 4) 'the release list holds exactly four packages, all with symbols'
-Assert-True (($script:PackageIds -join ',') -ceq 'McpTasks.Durable,McpTasks.Durable.PostgreSql,McpTasks.Durable.SqlServer,McpTasks.Conformance') 'the four ids are in dependency order'
+Write-Host '== release list: five packages, the template deferred (CLD-035)'
+Assert-True ($script:PackageIds.Count -eq 5 -and $script:SymbolPackageIds.Count -eq 5) 'the release list holds exactly five packages, all with symbols'
+Assert-True (($script:PackageIds -join ',') -ceq 'McpTasks.Durable,McpTasks.Durable.PostgreSql,McpTasks.Durable.SqlServer,McpTasks.Durable.AzureServiceBus,McpTasks.Conformance') 'the five ids are in dependency order'
+Assert-True (($script:ProviderPackageIds -join ',') -ceq 'McpTasks.Durable.PostgreSql,McpTasks.Durable.SqlServer,McpTasks.Durable.AzureServiceBus') 'the three provider-style packages need the exact core range'
 Assert-True (@($script:DeferredPackageIds).Count -eq 0) 'no package is deferred by name (the template is simply not in the list)'
 Assert-True ($script:PackageIds -cnotcontains 'McpTasks.Templates') 'the template package is not in the release list'
-Assert-True ($rel -notmatch 'McpTasks\.Templates' -and $rel -notmatch 'Test-TemplatePackage' -and $rel -notmatch '(?i)\bfive\b') 'release.yml names no template package and no "five"'
+Assert-True ($rel -notmatch 'McpTasks\.Templates' -and $rel -notmatch 'Test-TemplatePackage') 'release.yml names no template package'
+$packLoop = [regex]::Match($rel, 'for p in ([^;\r\n]+); do')
+Assert-True ($packLoop.Success -and (($packLoop.Groups[1].Value.Trim() -split '\s+' | ForEach-Object { $_ -replace '^src/', '' }) -join ',') -ceq ($script:PackageIds -join ',')) 'release.yml packs exactly the release list'
+$pushLoop = [regex]::Match($rel, 'for id in ([^;\r\n]+); do')
+Assert-True ($pushLoop.Success -and (($pushLoop.Groups[1].Value.Trim() -split '\s+') -join ',') -ceq ($script:PackageIds -join ',')) 'release.yml pushes exactly the release list, in dependency order'
+Assert-True ($rel -notmatch '(?i)\bfour\b') 'release.yml does not count four packages'
 $d = New-FakeSet 'tplunexpected' $v; New-FakePackage $d 'McpTasks.Templates' $v @{}
 $r = Test-Folder $d
 Assert-True (Has-Problem $r 'unexpected package McpTasks\.Templates: it is not in the release package list') 'a McpTasks.Templates nupkg appearing unexpectedly fails with a clear message'
-Assert-True (Has-Problem $r 'expected exactly 4 \.nupkg files, found 5') 'the nupkg count must be exactly four'
+Assert-True (Has-Problem $r 'expected exactly 5 \.nupkg files, found 6') 'the nupkg count must be exactly five'
 $d = New-FakeSet 'symextra' $v; New-FakePackage $d 'McpTasks.Templates' $v @{} 'snupkg'
 Assert-True (Has-Problem (Test-Folder $d) 'unexpected symbols package McpTasks\.Templates') 'an unexpected snupkg fails'
 

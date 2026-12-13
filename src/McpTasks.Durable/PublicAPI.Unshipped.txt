@@ -154,3 +154,48 @@ McpTasks.Durable.Hosting.Contracts.IMcpTaskRequestProtector.UnprotectAsync(Syste
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.UseDataProtection() -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.OwnerBy(string! claimType) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.OwnerShared(string! name) -> McpTasks.Durable.Hosting.Contracts.DurableTasksOptions!
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker.AnnounceWorkAsync(McpTasks.Durable.Hosting.Contracts.McpTaskWork! work, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker.ReceiveWorkAsync(System.TimeSpan maxWait, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<McpTasks.Durable.Hosting.Contracts.McpTaskWork?>!
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker.SendAsync(System.Guid instanceId, McpTasks.Durable.Hosting.Contracts.McpTaskSignal! signal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker.SubscribeAsync(System.Guid instanceId, System.Func<McpTasks.Durable.Hosting.Contracts.McpTaskSignal!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! onSignal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.IAsyncDisposable!>!
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker.SendToLeaderAsync(McpTasks.Durable.Hosting.Contracts.McpTaskSignal! signal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker.SubscribeLeaderAsync(System.Func<McpTasks.Durable.Hosting.Contracts.McpTaskSignal!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! onSignal, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.IAsyncDisposable!>!
+McpTasks.Durable.Hosting.Contracts.McpTaskWork
+McpTasks.Durable.Hosting.Contracts.McpTaskWork.<Clone>$() -> McpTasks.Durable.Hosting.Contracts.McpTaskWork!
+McpTasks.Durable.Hosting.Contracts.McpTaskWork.Deconstruct(out string! ToolName) -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskWork.Equals(McpTasks.Durable.Hosting.Contracts.McpTaskWork? other) -> bool
+McpTasks.Durable.Hosting.Contracts.McpTaskWork.McpTaskWork(string! ToolName) -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskWork.ToolName.get -> string!
+McpTasks.Durable.Hosting.Contracts.McpTaskWork.ToolName.init -> void
+override McpTasks.Durable.Hosting.Contracts.McpTaskWork.Equals(object? obj) -> bool
+override McpTasks.Durable.Hosting.Contracts.McpTaskWork.GetHashCode() -> int
+override McpTasks.Durable.Hosting.Contracts.McpTaskWork.ToString() -> string!
+static McpTasks.Durable.Hosting.Contracts.McpTaskWork.operator !=(McpTasks.Durable.Hosting.Contracts.McpTaskWork? left, McpTasks.Durable.Hosting.Contracts.McpTaskWork? right) -> bool
+static McpTasks.Durable.Hosting.Contracts.McpTaskWork.operator ==(McpTasks.Durable.Hosting.Contracts.McpTaskWork? left, McpTasks.Durable.Hosting.Contracts.McpTaskWork? right) -> bool
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.<Clone>$() -> McpTasks.Durable.Hosting.Contracts.McpTaskSignal!
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.Deconstruct(out McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind Kind, out System.Guid TaskId, out System.Guid? RequestId, out string? ToolName, out System.DateTimeOffset? ExpiresAt) -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.Equals(McpTasks.Durable.Hosting.Contracts.McpTaskSignal? other) -> bool
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.ExpiresAt.get -> System.DateTimeOffset?
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.ExpiresAt.init -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.Kind.get -> McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.Kind.init -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.McpTaskSignal(McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind Kind, System.Guid TaskId, System.Guid? RequestId = null, string? ToolName = null, System.DateTimeOffset? ExpiresAt = null) -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.RequestId.get -> System.Guid?
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.RequestId.init -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.TaskId.get -> System.Guid
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.TaskId.init -> void
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.ToolName.get -> string?
+McpTasks.Durable.Hosting.Contracts.McpTaskSignal.ToolName.init -> void
+override McpTasks.Durable.Hosting.Contracts.McpTaskSignal.Equals(object? obj) -> bool
+override McpTasks.Durable.Hosting.Contracts.McpTaskSignal.GetHashCode() -> int
+override McpTasks.Durable.Hosting.Contracts.McpTaskSignal.ToString() -> string!
+static McpTasks.Durable.Hosting.Contracts.McpTaskSignal.operator !=(McpTasks.Durable.Hosting.Contracts.McpTaskSignal? left, McpTasks.Durable.Hosting.Contracts.McpTaskSignal? right) -> bool
+static McpTasks.Durable.Hosting.Contracts.McpTaskSignal.operator ==(McpTasks.Durable.Hosting.Contracts.McpTaskSignal? left, McpTasks.Durable.Hosting.Contracts.McpTaskSignal? right) -> bool
+McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind
+McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind.Answered = 1 -> McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind
+McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind.Cancelled = 0 -> McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind
+McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind.Ended = 2 -> McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind
+McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind.InstanceRegistered = 3 -> McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind
+McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind.TaskQueued = 4 -> McpTasks.Durable.Hosting.Contracts.McpTaskSignalKind

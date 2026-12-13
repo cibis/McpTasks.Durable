@@ -70,7 +70,7 @@ foreach ($t in $targets) {
     $file = Get-EnvSecretsPath -Name $t.Name
     Write-Host "  environment $($t.Name): resource group $($n.ResourceGroup)$(if (-not $t.Exists) { ' (not found)' })"
     Write-Host "    then the soft-deleted Key Vault $($n.KeyVault) is purged (if the hosting profile created it),"
-    Write-Host "    the subscription deployment record $($n.Deployment) is deleted (it would pin the region of the next Start; a missing record is fine; the container registry is part of the group), and"
+    Write-Host "    the subscription deployment record $($n.Deployment) is deleted (it would pin the region of the next Start; a missing record is fine; the container registry and a Service Bus namespace are part of the group), and"
     Write-Host "    the local secrets file $file$(if (-not (Test-Path -LiteralPath $file)) { ' (not present)' }) is removed once nothing is left."
     $bs = Get-EnvBoardStatus -Name $t.Name
     Write-Host "    a runtime board of this environment is stopped FIRST (its PID file; $(if ($bs.Running) { "running now: $($bs.Url), PID $($bs.Pid)" } else { 'none running now' })) and its local files removed."

@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace McpTasks.Durable.Storage.Shared;
 
 /// <summary>
-/// The shared statements, in SQL meant to run unchanged on both providers. The caller's token is
+/// The shared statements, in SQL meant to run unchanged on both SQL providers. The caller's token is
 /// checked before each round trip and never handed to the driver: a driver may wait without limit
 /// for a server that does not confirm a cancel, while the connection's limits always end the call.
 /// </summary>

@@ -56,8 +56,11 @@ function Resolve-EnvLocation([string]$Location) {
 #
 # -Registry (the registry of the build route, CLD-056) adds the Basic container registry, billed per day: a period
 # (-OneOff) counts every started day (at least one), an hourly figure 1/24 of a day.
+#
+# -ServiceBus (CLD-067): the Standard namespace, per started hour; with the hosting profile two namespaces (the tests'
+# and the sample server's own), so twice the hours.
 function New-EnvUsage {
-    param([string]$ProfileName, [int]$Databases, [string]$Sku, [double]$Hours, [switch]$OneOff, [switch]$Registry)
+    param([string]$ProfileName, [int]$Databases, [string]$Sku, [double]$Hours, [switch]$OneOff, [switch]$Registry, [switch]$ServiceBus)
     $dbs = @(Get-EnvDatabaseNames -ProfileName $ProfileName -Databases $Databases | ForEach-Object {
             [pscustomobject]@{ name = $_; sku = $Sku; hours = $Hours } })
     $apps = @(); $envHours = 0; $kvOps = 0
@@ -71,38 +74,42 @@ function New-EnvUsage {
     }
     $regDays = 0.0
     if ($Registry) { $regDays = if ($OneOff) { [math]::Max(1.0, [math]::Ceiling($Hours / 24.0)) } else { $Hours / 24.0 } }
-    return [pscustomobject]@{ databases = $dbs; containerApps = $apps; environmentHours = $envHours; keyVaultOperations = $kvOps; containerRegistryDays = $regDays; runnerMinutes = 0 }
+    $sbHours = 0.0
+    if ($ServiceBus) { $sbHours = $Hours * $(if ($ProfileName -eq 'hosting') { 2 } else { 1 }) }
+    return [pscustomobject]@{ databases = $dbs; containerApps = $apps; environmentHours = $envHours; keyVaultOperations = $kvOps; containerRegistryDays = $regDays; serviceBusHours = $sbHours; runnerMinutes = 0 }
 }
 
 # Pure. PerHourUsd: one billed hour of everything that runs. PeriodUsd: the whole expiry period plus the one-off
 # items. Both are list-price estimates (databases per started hour, each separately).
 function Get-EnvCost {
-    param([string]$ProfileName, [int]$Databases, [string]$Sku, [int]$ExpiresHours, [object]$Prices, [switch]$Registry)
-    $hour = Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours 1 -Registry:$Registry) -Prices $Prices
-    $period = Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours $ExpiresHours -OneOff -Registry:$Registry) -Prices $Prices
+    param([string]$ProfileName, [int]$Databases, [string]$Sku, [int]$ExpiresHours, [object]$Prices, [switch]$Registry, [switch]$ServiceBus)
+    $hour = Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours 1 -Registry:$Registry -ServiceBus:$ServiceBus) -Prices $Prices
+    $period = Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours $ExpiresHours -OneOff -Registry:$Registry -ServiceBus:$ServiceBus) -Prices $Prices
     return [pscustomobject]@{ PerHourUsd = $hour.AzureUsd; PeriodUsd = $period.AzureUsd; Lines = $period.Lines }
 }
 
 # Pure. Estimate of what an environment of this age has cost so far (at least one started hour).
 function Get-EnvCostSoFar {
-    param([string]$ProfileName, [int]$Databases, [string]$Sku, [double]$AgeHours, [object]$Prices, [switch]$Registry)
+    param([string]$ProfileName, [int]$Databases, [string]$Sku, [double]$AgeHours, [object]$Prices, [switch]$Registry, [switch]$ServiceBus)
     $h = [math]::Max(1.0, $AgeHours)
-    return (Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours $h -OneOff -Registry:$Registry) -Prices $Prices).AzureUsd
+    return (Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours $h -OneOff -Registry:$Registry -ServiceBus:$ServiceBus) -Prices $Prices).AzureUsd
 }
 
 # ---- plan and tags -------------------------------------------------------------------------------------------
 
 function Get-EnvPlan {
-    param([string]$Name, [string]$ProfileName, [int]$Databases, [string]$Sku, [int]$ExpiresHours, [object]$Prices, [datetime]$Now = [datetime]::UtcNow, [switch]$Registry)
+    param([string]$Name, [string]$ProfileName, [int]$Databases, [string]$Sku, [int]$ExpiresHours, [object]$Prices, [datetime]$Now = [datetime]::UtcNow, [switch]$Registry,
+        [switch]$ServiceBus)
     $runId = Get-EnvRunId $Name
     $all = @(Get-EnvDatabaseNames -ProfileName $ProfileName -Databases $Databases)
     if ($Registry -and $ProfileName -ne 'hosting') { throw 'A container registry is only used by the hosting profile.' }
     return [pscustomobject]@{
         Name = $Name; RunId = $runId; Names = (Get-RunNames $runId); Profile = $ProfileName; Registry = [bool]$Registry
+        ServiceBus = [bool]$ServiceBus
         TestDatabases = @($all | Where-Object { $_ -cne 'app' }); AllDatabases = $all
         Sku = $Sku; ExpiresHours = $ExpiresHours; CreatedUtc = $Now.ToUniversalTime()
         ExpiresUtc = $Now.ToUniversalTime().AddHours($ExpiresHours)
-        Cost = (Get-EnvCost -ProfileName $ProfileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $Prices -Registry:$Registry)
+        Cost = (Get-EnvCost -ProfileName $ProfileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $Prices -Registry:$Registry -ServiceBus:$ServiceBus)
     }
 }
 
@@ -116,6 +123,7 @@ function New-EnvTags($Plan) {
         'env-sku'       = $Plan.Sku
     }
     if ($Plan.Registry) { $tags['env-registry'] = 'acr' }   # Show-AzureEnv counts the registry in the cost so far
+    if ($Plan.ServiceBus) { $tags['env-servicebus'] = 'on' } # ... and the Service Bus namespace
     return $tags
 }
 
@@ -134,6 +142,11 @@ function Format-EnvPlan {
             $lines += "  image          : built IN Azure (az acr build) into the container registry $($Plan.Names.Registry) (Basic, no admin user, pulled by the managed identity with AcrPull)"
         }
         else { $lines += "  image          : external (-Image), no registry is created" }
+        $lines += "  sample store   : sqlserver$(if ($Plan.ServiceBus) { ', with the signal broker (Service Bus)' } else { ', polling (no broker)' })"
+    }
+    if ($Plan.ServiceBus) {
+        $lines += "  service bus    : $($Plan.Names.ServiceBus) (Standard, local auth off), queues work and signals and the pairs work-1/signals-1 ... work-16/signals-16; Data Sender and Data Receiver for you"
+        if ($Plan.Profile -eq 'hosting') { $lines += "  app broker     : $($Plan.Names.AppServiceBus), the sample server's own namespace (never shared with the tests), queues work and signals, the same roles for the managed identity" }
     }
     $lines += "  tags           : purpose=$($script:EnvPurpose), owner=<your signed-in account>, env-name, expires, created, run-id"
     $lines += "  expires (UTC)  : $($Plan.ExpiresUtc.ToString('yyyy-MM-dd HH:mm')) ($($Plan.ExpiresHours) h from now; a reminder, see SETUP.md for the sweeper)"
@@ -273,10 +286,43 @@ function Set-EnvSubscription {
 # ---- prerequisites -------------------------------------------------------------------------------------------
 
 # -Registry: the build route (no -Image) also needs Microsoft.ContainerRegistry.
-function Get-EnvRequiredProviders([string]$ProfileName, [switch]$Registry) {
+function Get-EnvRequiredProviders([string]$ProfileName, [switch]$Registry, [switch]$ServiceBus) {
     $p = @('Microsoft.Sql')
     if ($ProfileName -eq 'hosting') { $p += @('Microsoft.App', 'Microsoft.OperationalInsights', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity') }
     if ($Registry) { $p += 'Microsoft.ContainerRegistry' }
+    if ($ServiceBus) { $p += 'Microsoft.ServiceBus' }
+    return $p
+}
+
+# Pure (CLD-068). The identity that gets the Service Bus data roles is the signed-in account itself:
+# its type from `az account show` and the object id that `az ad signed-in-user show` (a user) or
+# `az ad sp show --id <application id>` (a service principal) returned ('' when Graph could not be read).
+# Returns { Id; Type } or $null when no object id is known (Start then asks for -DataPrincipalId).
+function ConvertTo-DataPrincipal {
+    param([string]$UserType, [string]$ObjectId)
+    $id = ([string]$ObjectId).Trim()
+    if ($id -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { return $null }
+    $type = if ($UserType -in 'servicePrincipal', 'managedIdentity') { 'ServicePrincipal' } else { 'User' }
+    return [pscustomobject]@{ Id = $id.ToLowerInvariant(); Type = $type }
+}
+
+# Reads the object id of the signed-in account from Microsoft Graph, quietly. -Override (Start -DataPrincipalId) wins.
+function Get-EnvDataPrincipal {
+    param([object]$Account, [string]$Override = '', [switch]$DryRun)
+    if ($Override) {
+        $p = ConvertTo-DataPrincipal -UserType $Account.UserType -ObjectId $Override
+        if (-not $p) { throw "-DataPrincipalId '$Override' is not an object id (GUID)." }
+        return $p
+    }
+    $isSp = ($Account.UserType -in 'servicePrincipal', 'managedIdentity')
+    $azArgs = if ($isSp) { @('ad', 'sp', 'show', '--id', $Account.User, '--query', 'id', '--output', 'tsv') } else { @('ad', 'signed-in-user', 'show', '--query', 'id', '--output', 'tsv') }
+    if ($DryRun) {
+        Invoke-AzProbe -DryRun -Arguments $azArgs | Out-Null
+        return [pscustomobject]@{ Id = '<your object id>'; Type = $(if ($isSp) { 'ServicePrincipal' } else { 'User' }) }
+    }
+    $r = Invoke-AzProbe -Arguments $azArgs
+    $p = ConvertTo-DataPrincipal -UserType $Account.UserType -ObjectId $(if ($r.Exit -eq 0) { $r.Output } else { '' })
+    if (-not $p) { throw 'Could not read your object id from Microsoft Graph (needed for the Service Bus data roles). Pass it with -DataPrincipalId <object id> (az ad signed-in-user show --query id --output tsv). Nothing was created.' }
     return $p
 }
 
@@ -328,14 +374,22 @@ function Get-EnvRoleNames {
 # Pure. Roles of the signed-in account (names, may be empty when they could not be read) -> advice.
 # database: Contributor (or Owner) is enough. hosting: also needs to create a role assignment (Key Vault role for
 # the managed identity), so Owner, User Access Administrator or Role Based Access Control Administrator.
+#
+# -ServiceBus (CLD-068): the Service Bus data roles are Azure role assignments, so the database profile then needs the
+# same right as hosting.
 function Get-PermissionAdvice {
-    param([string[]]$Roles, [string]$ProfileName)
+    param([string[]]$Roles, [string]$ProfileName, [switch]$ServiceBus)
     $r = @($Roles | Where-Object { $_ })
+    $needsAssign = ($ProfileName -eq 'hosting' -or $ServiceBus)
     if ($r.Count -eq 0) {
-        return [pscustomobject]@{ Level = 'unknown'; Message = "Could not read your role assignments: make sure you have Contributor ($(if ($ProfileName -eq 'hosting') { 'and a role that can create role assignments (Key Vault role and, for the built image, AcrPull), for example Owner or User Access Administrator' } else { 'that is enough for the database profile' })) on the subscription." }
+        return [pscustomobject]@{ Level = 'unknown'; Message = "Could not read your role assignments: make sure you have Contributor ($(if ($needsAssign) { 'and a role that can create role assignments (Key Vault role, AcrPull for the built image, the Service Bus data roles), for example Owner or User Access Administrator' } else { 'that is enough for the database profile' })) on the subscription." }
     }
     $createsAssignments = @($r | Where-Object { $_ -in 'Owner', 'User Access Administrator', 'Role Based Access Control Administrator' }).Count -gt 0
     $canCreate = @($r | Where-Object { $_ -in 'Owner', 'Contributor' }).Count -gt 0
+    if ($ProfileName -ne 'hosting' -and $ServiceBus) {
+        if ($createsAssignments -and $canCreate) { return [pscustomobject]@{ Level = 'ok'; Message = '' } }
+        return [pscustomobject]@{ Level = 'warn'; Message = "Roles found: $($r -join ', '). -WithServiceBus assigns the roles Azure Service Bus Data Sender and Data Receiver to you, which needs Contributor (or Owner) and Owner, User Access Administrator or Role Based Access Control Administrator on the subscription." }
+    }
     if ($ProfileName -eq 'hosting') {
         if ($createsAssignments -and $canCreate) { return [pscustomobject]@{ Level = 'ok'; Message = '' } }
         if ($createsAssignments -and -not $canCreate) { return [pscustomobject]@{ Level = 'warn'; Message = "Roles found: $($r -join ', '). Profile hosting also needs Contributor (or Owner) to create the resources." } }
@@ -348,12 +402,12 @@ function Get-PermissionAdvice {
 # Checks what Start needs. Returns { Account; Errors; Warnings }. With -DryRun it prints the az commands it would run
 # and calls nothing. Errors stop Start; warnings are printed.
 function Test-EnvPrerequisites {
-    param([string]$ProfileName, [string]$Subscription = '', [switch]$DryRun, [switch]$Registry)
+    param([string]$ProfileName, [string]$Subscription = '', [switch]$DryRun, [switch]$Registry, [switch]$ServiceBus)
     $errors = @(); $warnings = @()
     $account = Get-EnvAccount -Subscription $Subscription -DryRun:$DryRun
     $bicep = Invoke-AzProbe -Arguments @('bicep', 'version') -DryRun:$DryRun
     if ($bicep.Exit -ne 0) { $errors += 'Bicep is not available to the Azure CLI: run `az bicep install` (the template is compiled by az).' }
-    foreach ($ns in Get-EnvRequiredProviders $ProfileName -Registry:$Registry) {
+    foreach ($ns in Get-EnvRequiredProviders $ProfileName -Registry:$Registry -ServiceBus:$ServiceBus) {
         $p = Invoke-AzProbe -DryRun:$DryRun -Arguments @('provider', 'show', '--namespace', $ns, '--query', 'registrationState', '--output', 'tsv')
         if (-not $DryRun -and $p.Output -ne 'Registered') {
             $errors += "Resource provider $ns is not registered (state: $(if ($p.Output) { $p.Output } else { 'unknown' })): run `az provider register --namespace $ns --wait` (needs Contributor)."
@@ -361,7 +415,7 @@ function Test-EnvPrerequisites {
     }
     $names = @(Get-EnvRoleNames -Account $account -DryRun:$DryRun)   # advisory: quiet when Graph or the list fails (CLD-058)
     if (-not $DryRun) {
-        $advice = Get-PermissionAdvice -Roles $names -ProfileName $ProfileName
+        $advice = Get-PermissionAdvice -Roles $names -ProfileName $ProfileName -ServiceBus:$ServiceBus
         if ($advice.Level -ne 'ok') { $warnings += $advice.Message }
     }
     return [pscustomobject]@{ Account = $account; Errors = $errors; Warnings = $warnings }
@@ -501,7 +555,8 @@ function Get-EnvRow {
     if ($created) { $age = [math]::Round(($Now.ToUniversalTime() - $created).TotalHours, 1) }
     if ($null -ne $age -and $profileName -in 'database', 'hosting' -and $dbCount -ge 1 -and $sku -in 'S0', 'S1', 'S2') {
         $hasRegistry = ($profileName -eq 'hosting' -and [string]$t.'env-registry' -ceq 'acr')
-        $cost = Get-EnvCostSoFar -ProfileName $profileName -Databases $dbCount -Sku $sku -AgeHours $age -Prices $Prices -Registry:$hasRegistry
+        $hasSb = ([string]$t.'env-servicebus' -ceq 'on')
+        $cost = Get-EnvCostSoFar -ProfileName $profileName -Databases $dbCount -Sku $sku -AgeHours $age -Prices $Prices -Registry:$hasRegistry -ServiceBus:$hasSb
     }
     $warn = @()
     $name = [string]$t.'env-name'
@@ -519,6 +574,188 @@ function Get-EnvRow {
 
 function Get-EnvPrices {
     return (Get-Content (Join-Path $script:EnvRepoRoot 'deploy/azure/prices.json') -Raw | ConvertFrom-Json)
+}
+
+# The line that READS the Service Bus namespace from the secrets file into the variable of the Azure tests (CLD-070).
+# The value is not a secret; the line has the same shape as Get-EnvLoadCommands.
+function Get-EnvServiceLoadCommands {
+    param([string]$Path, [switch]$ServiceBus)
+    $q = $Path.Replace("'", "''")
+    $lines = @()
+    if ($ServiceBus) {
+        $lines += "`$env:MCPTASKS_SERVICEBUS_NAMESPACE = (Get-Content -Raw -LiteralPath '$q' | ConvertFrom-Json).serviceBus.namespace"
+    }
+    return $lines
+}
+
+# ---- Azure test tier of the signal broker (CLD-070, CLD-071) ---------------------------------------------------------
+
+# Pure. What Invoke-AzureTier.ps1 creates for a tier. The environment expires after 3 hours (the sweeper's safety net);
+# RunHours is the planned length of a run for the cost guard.
+#   broker: the database profile (one S2 database, like the Azure fast tier) with the Service Bus namespace: the fast
+#           subset against Azure SQL, the SQL Server broker tests against the real Service Bus and the Service Bus
+#           broker tests. -WithSample: the hosting profile instead, and the sample server on SQL Server with the broker
+#           on must become ready; -SystemTests (implies -WithSample): also the system scenarios against it.
+function Get-TierDefinition {
+    param([ValidateSet('broker')][string]$Tier, [switch]$WithSample, [switch]$SystemTests)
+    $sample = ($WithSample -or $SystemTests)
+    $hours = if ($SystemTests) { 3 } else { 1 }
+    return [pscustomobject]@{ Tier = 'broker'; Profile = $(if ($sample) { 'hosting' } else { 'database' }); Databases = 1; Sku = 'S2'; ServiceBus = $true; WithSample = $sample; SystemTests = [bool]$SystemTests; ExpiresHours = 3; RunHours = $hours }
+}
+
+# Pure. A fresh environment name per tier run: t-<tier>-<6 random a-z0-9> (15 characters, a valid environment name).
+function New-TierEnvName {
+    param([string]$Tier, [string]$Suffix = '')
+    if (-not $Suffix) {
+        $chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
+        $bytes = New-Object byte[] 6
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+        $Suffix = -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
+    }
+    $n = "t-$Tier-$Suffix"
+    Assert-EnvName $n
+    return $n
+}
+
+# Pure. List-price estimate of one tier run (RunHours of everything, plus the one-off items).
+function Get-TierCost {
+    param([object]$Definition, [object]$Prices)
+    $d = $Definition
+    return (Get-EnvCost -ProfileName $d.Profile -Databases $d.Databases -Sku $d.Sku -ExpiresHours $d.RunHours -Prices $Prices -Registry:($d.Profile -eq 'hosting') -ServiceBus:$d.ServiceBus)
+}
+
+# Pure. The names Get-TierTestEnv sets (for a dry run, without a secrets file).
+function Get-TierTestEnvNames {
+    param([string]$Tier, [switch]$SystemTests)
+    $n =@('MCPTASKS_SQLSERVER_CONNECTION', 'MCPTASKS_SERVICEBUS_NAMESPACE')
+    if ($SystemTests) { $n += @('MCPTASKS_SYSTEM_TARGET', 'MCPTASKS_AZURE_RESOURCE_GROUP', 'MCPTASKS_AZURE_APP_NAME', 'MCPTASKS_AZURE_BASE_URL') }
+    return $n
+}
+
+# Pure. The environment variables of each test step of a tier, from the secrets document of the environment
+# (CLD-070). Returns @{ Tests = <ordered name -> value>; System = <ordered name -> value> (broker only) }.
+function Get-TierTestEnv {
+    param([string]$Tier, [object]$Secrets)
+    $tests = [ordered]@{}
+    $system = [ordered]@{}
+    # Always the tests' namespace, never serviceBus.appNamespace (the deployed server's own).
+    if (-not $Secrets.serviceBus -or -not $Secrets.serviceBus.namespace) { throw 'The secrets file has no Service Bus namespace (was the environment started with -WithServiceBus?).' }
+    $tests['MCPTASKS_SQLSERVER_CONNECTION'] = [string]@($Secrets.databases)[0].connectionString
+    $tests['MCPTASKS_SERVICEBUS_NAMESPACE'] = [string]$Secrets.serviceBus.namespace
+    if ($Secrets.baseUrl) {
+        $system['MCPTASKS_SYSTEM_TARGET'] = 'azure'
+        $system['MCPTASKS_AZURE_RESOURCE_GROUP'] = [string]$Secrets.resourceGroup
+        $system['MCPTASKS_AZURE_APP_NAME'] = [string]$Secrets.appName
+        $system['MCPTASKS_AZURE_BASE_URL'] = [string]$Secrets.baseUrl
+        $system['MCPTASKS_SQLSERVER_CONNECTION'] = [string]$Secrets.appDatabase.connectionString
+    }
+    return @{ Tests = $tests; System = $system }
+}
+
+# ---- Azure parity run: the same three stages with and without the broker (CLD-073 to CLD-075) ----------------------
+
+# The numbered queue pairs of the tests' namespace (modules/service-bus.bicep, main.bicep: numberedQueuePairs).
+$script:ParityQueuePairCount = 16
+$script:ParityGroupsFile = 'tests/McpTasks.Durable.SqlServer.Tests/azure-groups.json'
+
+# Pure. What Invoke-AzureParity.ps1 creates for a setup. Both setups are identical except ServiceBus:
+# the hosting profile (the sample server for the inspector stage), one S2 database per test process like the Azure fast
+# and full tiers (db1 = fast, db2..db5 = g1..g4) plus `app` = 6 databases. RunHours 3 is the planned length (1.5 to 2.5 h,
+# billed per started hour); the environment expires after 4 h (the sweeper's safety net).
+function Get-ParityDefinition {
+    param([ValidateSet('sqlserver', 'broker')][string]$Tier, [string[]]$Groups = @('g1', 'g2', 'g3', 'g4'))
+    $g = @($Groups)
+    if ($g.Count -lt 1 -or $g.Count -gt 4) { throw "The full stage needs 1 to 4 groups (cost rule), not $($g.Count)." }
+    return [pscustomobject]@{
+        Tier = $Tier; Profile = 'hosting'; Databases = 1 + $g.Count; Sku = 'S2'; ServiceBus = ($Tier -eq 'broker')
+        Groups = $g; ExpiresHours = 4; RunHours = 3; RoleWait = ($Tier -eq 'broker')
+    }
+}
+
+# Pure. A fresh environment name: p-sql-<6 random> or p-sb-<6 random> (valid environment names, at most 16 characters).
+function New-ParityEnvName {
+    param([ValidateSet('sqlserver', 'broker')][string]$Tier, [string]$Suffix = '')
+    $short = @{ sqlserver = 'sql'; broker = 'sb' }[$Tier]
+    return (New-TierEnvName -Tier "p-$short" -Suffix $Suffix).Substring(2)   # New-TierEnvName prefixes t-
+}
+
+# Pure. The list-price estimate of one parity run (RunHours of everything plus the one-off items; with the image built in
+# Azure, so the registry is counted).
+function Get-ParityCost {
+    param([object]$Definition, [object]$Prices)
+    $d = $Definition
+    return (Get-EnvCost -ProfileName $d.Profile -Databases $d.Databases -Sku $d.Sku -ExpiresHours $d.RunHours -Prices $Prices -Registry -ServiceBus:$d.ServiceBus)
+}
+
+# Pure. Disjoint queue pair sets per test process (broker only): the fast stage gets 4 pairs, the full groups share the
+# rest evenly (3 each with 4 groups). No pair is ever used by two processes of the same run, even one after the other.
+# Returns an ordered map: fast -> '1,2,3,4', g1 -> '5,6,7', ...
+function Get-ParityQueuePairs {
+    param([string[]]$Groups, [int]$Total = $script:ParityQueuePairCount, [int]$Fast = 4)
+    $g = @($Groups)
+    $each = [math]::Floor(($Total - $Fast) / [math]::Max(1, $g.Count))
+    if ($each -lt 1) { throw "Not enough queue pairs ($Total) for the fast stage ($Fast) and $($g.Count) groups." }
+    $map = [ordered]@{ fast = ((1..$Fast) -join ',') }
+    $next = $Fast + 1
+    foreach ($name in $g) {
+        $map[$name] = (($next..($next + $each - 1)) -join ',')
+        $next += $each
+    }
+    return $map
+}
+
+# Pure. The environment variables of one test process of a parity run, from the secrets document of the environment.
+# Stage 'fast' uses databases[0] (db1), group number i (1-based) databases[i] (db2..db5). broker: the TESTS namespace
+# (never serviceBus.appNamespace, the running server's own) and the queue pair set of the process. sqlserver: the two
+# Service Bus variables are REMOVED ($null), so that a value in the caller's shell can never switch a polling run into
+# broker mode.
+function Get-ParityStageEnv {
+    param([string]$Tier, [object]$Secrets, [int]$DatabaseIndex, [string]$QueuePairs = '')
+    $dbs = @($Secrets.databases)
+    if ($DatabaseIndex -lt 0 -or $DatabaseIndex -ge $dbs.Count -or -not $dbs[$DatabaseIndex].connectionString) { throw "The secrets file has no test database number $($DatabaseIndex + 1)." }
+    $vars = [ordered]@{ MCPTASKS_SQLSERVER_CONNECTION = [string]$dbs[$DatabaseIndex].connectionString }
+    if ($Tier -eq 'broker') {
+        if (-not $Secrets.serviceBus -or -not $Secrets.serviceBus.namespace) { throw 'The secrets file has no Service Bus namespace (was the environment started with -WithServiceBus?).' }
+        if ($QueuePairs -cnotmatch '^[0-9]+(,[0-9]+)*$') { throw "Invalid queue pair set '$QueuePairs'." }
+        $vars['MCPTASKS_SERVICEBUS_NAMESPACE'] = [string]$Secrets.serviceBus.namespace
+        $vars['MCPTASKS_SERVICEBUS_QUEUE_PAIRS'] = $QueuePairs
+    }
+    else {
+        $vars['MCPTASKS_SERVICEBUS_NAMESPACE'] = $null
+        $vars['MCPTASKS_SERVICEBUS_QUEUE_PAIRS'] = $null
+    }
+    return $vars
+}
+
+# Pure. The counts of the test summaries in a dotnet test (Microsoft Testing Platform) log: the sum of every
+# "total: n", "failed: n", "succeeded: n", "skipped: n" line. $null values when the log holds no summary.
+function Get-TestLogCounts {
+    param([string]$Text)
+    $c = [ordered]@{ Total = $null; Failed = $null; Succeeded = $null; Skipped = $null }
+    foreach ($k in @('Total', 'Failed', 'Succeeded', 'Skipped')) {
+        $m = [regex]::Matches([string]$Text, "(?im)^\s*$($k.ToLowerInvariant()):\s*([0-9]+)\s*$")
+        if ($m.Count -gt 0) { $c[$k] = (@($m | ForEach-Object { [int]$_.Groups[1].Value }) | Measure-Object -Sum).Sum }
+    }
+    return [pscustomobject]$c
+}
+
+# Pure. The summary lines of a parity run. $Stages: objects { Name; Status (passed | FAILED | skipped | dry-run);
+# Counts (Get-TestLogCounts or the inspector's passed/failed); Seconds; Logs }.
+function Format-ParitySummary {
+    param([string]$Tier, [string]$Name, [object[]]$Stages, [string]$Teardown, [string]$LogDir)
+    $lines = @("== summary: setup $Tier, environment $Name, logs $LogDir")
+    foreach ($s in @($Stages)) {
+        $counts = ''
+        if ($s.Counts) {
+            $parts = @($s.Counts.PSObject.Properties | Where-Object { $null -ne $_.Value } | ForEach-Object { "$($_.Name.ToLowerInvariant()) $($_.Value)" })
+            if ($parts.Count) { $counts = '  ' + ($parts -join ', ') }
+        }
+        $lines += ('  {0,-10} {1,-8} {2,6} s{3}' -f $s.Name, $s.Status, [int]$s.Seconds, $counts)
+        foreach ($l in @($s.Logs)) { if ($l) { $lines += "             log: $l" } }
+    }
+    $lines += "  teardown   $Teardown"
+    return $lines
 }
 
 # ---- the runtime board against the environment (CLD-060 to CLD-064) ---------------------------------------------

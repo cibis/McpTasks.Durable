@@ -13,6 +13,8 @@ also updates `PublicAPI.Unshipped.txt` and `CHANGELOG.md`.
 | `McpTaskOwner` | record | `Issuer`, `Subject`. | HST-030 |
 | `IMcpTaskOwnerResolver` | interface | Given the request context (SDK `MessageContext`), returns a `McpTaskOwner`. One registration (`AddSingleton`), before or after `WithDurableTasks`, replaces the default. Decides the owner of every client request, so it is also how a test sets the caller's identity. The default refuses a request without an authenticated user with `iss` and `sub` (or name identifier) with protocol error `-32600`. | HST-030, HST-038 |
 | `IMcpTaskRequestProtector` | interface | Optional. `ProtectAsync` / `UnprotectAsync` over bytes (UTF-8 JSON of the request); every instance must be able to unprotect what any instance protected; `UnprotectAsync` throws on data that is not authentic. One registered in DI (before or after `WithDurableTasks`) wins over `UseDataProtection()`. With neither, no protector: plain JSON. | HST-040 |
+| `IMcpTaskSignalBroker` | interface | Optional. `AnnounceWorkAsync(McpTaskWork)` (topic wake-up), `ReceiveWorkAsync(maxWait)` → `McpTaskWork?` (pulled only with a free slot; null when none within `maxWait`), `SendAsync(instanceId, McpTaskSignal)` (targeted; throws when not accepted), `SubscribeAsync(instanceId, onSignal)` → `IAsyncDisposable`; leader channel: `SendToLeaderAsync(McpTaskSignal)` (kept until the current leader receives it, also while no leader is subscribed; at least once; throws when not accepted), `SubscribeLeaderAsync(onSignal)` → `IAsyncDisposable` (at most one receiving subscriber in the deployment; a second waits, receiving nothing, until the first disposes or dies; disposing releases it). Contract: signals at least once (idempotent handlers); work messages are wake-ups, may be lost or duplicated; a signal waits while its instance is briefly away and may expire after the lease; no ordering; ids, tool names and a time only. One registered in DI (before or after `WithDurableTasks`) switches the instance to broker mode. | HST-045, HST-046, HST-049, HST-050 |
+| `McpTaskWork`, `McpTaskSignal`, `McpTaskSignalKind` | records, enum | `McpTaskWork(ToolName)`; `McpTaskSignal(Kind, TaskId, RequestId = null, ToolName = null, ExpiresAt = null)`; `Cancelled`, `Answered`, `Ended`, and for the leader channel `InstanceRegistered` (`TaskId` = the instance id) and `TaskQueued` (`ToolName`, `ExpiresAt` set). | HST-045, HST-049 |
 | `DurableTasksOptions.UseDataProtection()` | method → options | Selects the protector built on the host's `IDataProtectionProvider` (purpose `McpTasks.Durable.TaskRequest`). No `IDataProtectionProvider` registered: startup fails telling the host to call `AddDataProtection()`. The library never registers Data Protection itself. | HST-041, HST-014 |
 | `DurableTasksOptions.OwnerBy(claimType)`, `OwnerShared(name)` | methods → options | Owner choices of the default resolver; last call wins; empty argument throws. `OwnerBy`: (`iss`, claim value), refused like the default when missing. `OwnerShared`: (`mcptasks:shared`, name) for every request, no authentication needed; logs a warning. A registered resolver wins. | HST-042, HST-044 |
 | `IMcpTaskTerminalCallback` | interface | Called after a move commits, with a `TerminalTaskContext`. Async, best effort. Optional; the host registers it. | HST-031 |
@@ -101,12 +103,24 @@ unless `UseDataProtection()` was called), so a host registration before or after
 needed. The library must not call `AddDataProtection()`; the Data Protection protector is internal to Hosting.
 Format of the stored request is Protocol's (`tool_version`, DD-12).
 
+## Signal broker: how other modules detect broker mode
+
+Resolve the **optional service `McpTasks.Durable.Hosting.Contracts.IMcpTaskSignalBroker`** from DI with
+`GetService` (never `GetRequiredService`), or take it as a constructor parameter `IMcpTaskSignalBroker? broker = null`.
+Non-null means broker mode: the broker replaces polling between instances and the leader runs
+scheduled (DD-14, DD-15). Null means polling mode: the instance loop polls the database, with the idle
+back-off (DD-15). Hosting registers nothing for it (no default, no
+flag), so the host's or broker package's registration is the only one; resolution never blocks. The
+broker is optional with every provider (PostgreSQL and SQL Server/Azure SQL); Hosting has no startup
+check for it.
+
 ## Provider selection (internal)
 
 `DurableTasksOptions.StorageProviderFactory` (internal,
 `Func<IServiceProvider, ITaskStorageProvider>?`) is how a provider package registers itself. Its
 public extension, `UsePostgreSql(this DurableTasksOptions, string connectionString)` or
-`UseSqlServer(…)`, returns the options and only sets the factory (HST-004, PG-010, SQL-012). The
+`UseSqlServer(…)`, returns the options and only sets the factory (HST-004, PG-010,
+SQL-012). The
 delegate of `WithDurableTasks` runs when the options are first resolved, so the extension cannot
 register services. The library registers `ITaskStorageProvider` as a singleton from the factory,
 unless one is already registered. Options validation requires the factory, so a unit test with a fake

@@ -29,8 +29,9 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
         """;
 
     // MATERIALIZED: the locking subquery must run once, or the join could exceed its LIMIT.
-    // greatest: now() is the start of the claim transaction, so a task enqueued after that start but
-    // seen by this statement would have a negative queued duration (STO-047).
+    // greatest: now() is the start of the claim transaction, which can begin before the enqueue of a
+    // task this statement sees has committed; claimed_at is never before queued_at (PG-014), so the
+    // queued duration RETURNING gives is never negative (STO-047).
     private const string ClaimSql = """
         WITH next AS MATERIALIZED (
           SELECT task_id FROM mcptasks.active_tasks
@@ -39,10 +40,10 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
           LIMIT least(@free_slots, 16)
           FOR UPDATE SKIP LOCKED)
         UPDATE mcptasks.active_tasks t
-        SET status = 'working', instance_id = @me, claimed_at = now(), status_message = NULL
+        SET status = 'working', instance_id = @me, claimed_at = greatest(now(), t.queued_at),
+            status_message = NULL
         FROM next WHERE t.task_id = next.task_id
-        RETURNING t.task_id, t.request, t.tool_name, t.tool_version,
-                  greatest(t.claimed_at - t.queued_at, interval '0')
+        RETURNING t.task_id, t.request, t.tool_name, t.tool_version, t.claimed_at - t.queued_at
         """;
 
     private const string MoveHead = """
@@ -51,19 +52,27 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
           WHERE task_id = @id
         """;
 
+    // ended_at: greatest for the same reason as in the claim. A move can wait on the row lock of a
+    // claim that began after it, or see an enqueue or claim that committed after its own start, so
+    // now() alone could be before the row's queued_at or claimed_at (PG-014). greatest() ignores the
+    // null claimed_at of a queued task. The durations are still clamped at zero: a row claimed by
+    // 1.0.0-preview.1, whose claim stored now() as is, can have claimed_at before queued_at. CASE:
+    // greatest() ignores nulls, so alone it would give a never-claimed task a run time of zero.
     private const string MoveTail = """
 
           RETURNING task_id, owner_issuer, owner_subject, instance_id, tool_name,
-                    created_at, queued_at, claimed_at, expires_at)
+                    created_at, queued_at, claimed_at, expires_at,
+                    greatest(now(), queued_at, claimed_at) AS ended_at)
         INSERT INTO mcptasks.finished_tasks
           (task_id, owner_issuer, owner_subject, instance_id, tool_name, status, terminal_reason,
            status_message, created_at, queued_ms, run_ms, ended_at, result, result_expires_at,
            delete_after)
         SELECT task_id, owner_issuer, owner_subject, instance_id, tool_name, @status, @reason,
                @message, created_at,
-               extract(epoch FROM coalesce(claimed_at, now()) - queued_at) * 1000,
-               extract(epoch FROM now() - claimed_at) * 1000,
-               now(), @result, expires_at, now() + greatest(@ttl, @retention)
+               greatest(extract(epoch FROM coalesce(claimed_at, ended_at) - queued_at) * 1000, 0),
+               CASE WHEN claimed_at IS NOT NULL
+                    THEN greatest(extract(epoch FROM ended_at - claimed_at) * 1000, 0) END,
+               ended_at, @result, expires_at, now() + greatest(@ttl, @retention)
         FROM moved
         """;
 
@@ -175,7 +184,7 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
 
     // The move (§5.2) for a locked batch: the delete, then the insert. No status message: the
     // reason is what clients are told. RETURNING gives the moved tasks from the moving statement
-    // itself, as stored (STO-050).
+    // itself, as stored (STO-050). ended_at as in the move (PG-014).
     // result_expires_at of a ttl move (STO-013): the row's TTL, a difference of two times and so an
     // interval with days, is added as seconds to stay exact elapsed time (PG-012).
     private const string ReaperDeleteCte = """
@@ -185,7 +194,8 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
           USING batch
           WHERE d.task_id = batch.task_id
           RETURNING d.task_id, d.owner_issuer, d.owner_subject, d.instance_id, d.tool_name,
-                    d.created_at, d.queued_at, d.claimed_at, d.expires_at, batch.reason)
+                    d.created_at, d.queued_at, d.claimed_at, d.expires_at, batch.reason,
+                    greatest(now(), d.queued_at, d.claimed_at) AS ended_at)
         """;
 
     private const string ReaperInsert = """
@@ -196,9 +206,10 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
            delete_after)
         SELECT task_id, owner_issuer, owner_subject, instance_id, tool_name, 'failed', reason,
                NULL, created_at,
-               extract(epoch FROM coalesce(claimed_at, now()) - queued_at) * 1000,
-               extract(epoch FROM now() - claimed_at) * 1000,
-               now(), NULL,
+               greatest(extract(epoch FROM coalesce(claimed_at, ended_at) - queued_at) * 1000, 0),
+               CASE WHEN claimed_at IS NOT NULL
+                    THEN greatest(extract(epoch FROM ended_at - claimed_at) * 1000, 0) END,
+               ended_at, NULL,
                CASE WHEN reason = 'ttl'
                     THEN least(
                            now() + make_interval(secs => extract(epoch FROM expires_at - created_at)),
@@ -207,7 +218,7 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
                now() + greatest(@ttl, @retention)
         FROM moved
         RETURNING task_id, terminal_reason, owner_issuer, owner_subject, tool_name, queued_ms,
-                  run_ms, ended_at
+                  run_ms, ended_at, instance_id
         """;
 
     private const string SweepSql = SweepHead + ReaperDeleteCte + ReaperInsert;
@@ -241,7 +252,7 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
     }
 
     /// <inheritdoc/>
-    /// <remarks>PG-002, STO-030, STO-047</remarks>
+    /// <remarks>PG-002, PG-014, STO-030, STO-047</remarks>
     public async Task<ClaimResult> ClaimAsync(
         DbConnection connection,
         Guid instanceId,
@@ -302,7 +313,7 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
     }
 
     /// <inheritdoc/>
-    /// <remarks>PG-002, STO-010, STO-011, STO-012, STO-013</remarks>
+    /// <remarks>PG-002, PG-014, STO-010, STO-011, STO-012, STO-013</remarks>
     public async Task<MoveOutcome> MoveAsync(
         DbConnection connection,
         MoveRequest request,
@@ -503,7 +514,7 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
         ExecuteAsync(connection, MarkDeadInstancesSql, cancellationToken);
 
     /// <inheritdoc/>
-    /// <remarks>PG-002, STO-010, STO-013, STO-030, STO-034, STO-038, STO-050</remarks>
+    /// <remarks>PG-002, PG-014, STO-010, STO-013, STO-030, STO-034, STO-038, STO-050</remarks>
     public async Task<SweepResult> SweepOrphanedTasksAsync(
         DbConnection connection,
         ReaperMoveRequest request,
@@ -511,7 +522,7 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
         new(await ReapAsync(connection, SweepSql, request, cancellationToken).ConfigureAwait(false));
 
     /// <inheritdoc/>
-    /// <remarks>PG-002, STO-010, STO-013, STO-016, STO-030, STO-034, STO-038, STO-050</remarks>
+    /// <remarks>PG-002, PG-014, STO-010, STO-013, STO-016, STO-030, STO-034, STO-038, STO-050</remarks>
     public Task<IReadOnlyList<ReapedTask>> ExpireTasksAsync(
         DbConnection connection,
         ReaperMoveRequest request,
@@ -607,7 +618,10 @@ internal sealed class PostgreSqlTaskDialect : ITaskDialect
             ToolName: reader.GetString(4),
             QueuedDuration: TimeSpan.FromMilliseconds(reader.GetInt64(5)),
             RunDuration: reader.IsDBNull(6) ? null : TimeSpan.FromMilliseconds(reader.GetInt64(6)),
-            EndedAt: reader.GetFieldValue<DateTimeOffset>(7)));
+            EndedAt: reader.GetFieldValue<DateTimeOffset>(7)))
+    {
+        InstanceId = reader.IsDBNull(8) ? null : reader.GetGuid(8),
+    };
 
     private static NpgsqlCommand CreateReaperMoveCommand(
         DbConnection connection,

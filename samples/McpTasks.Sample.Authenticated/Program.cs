@@ -1,3 +1,4 @@
+using McpTasks.Durable.AzureServiceBus;
 using McpTasks.Durable.Hosting.Contracts;
 using McpTasks.Durable.PostgreSql;
 using McpTasks.Durable.SqlServer;
@@ -33,12 +34,49 @@ if (!sqlServer && !string.Equals(provider, "postgresql", StringComparison.Ordina
         $"Tasks:Provider '{provider}' is not supported by this sample. Use 'postgresql' or 'sqlserver'.");
 }
 
+// REF-040: the optional Service Bus broker. It signs in with the managed identity or the
+// developer's own sign-in.
+var serviceBusNamespace = builder.Configuration["ServiceBus:Namespace"];
+if (!string.IsNullOrWhiteSpace(serviceBusNamespace))
+{
+    // Blank or unset queue names keep the defaults `work` and `signals`.
+    var workQueue = builder.Configuration["ServiceBus:WorkQueueName"];
+    var signalQueue = builder.Configuration["ServiceBus:SignalQueueName"];
+    builder.Services.AddMcpTasksAzureServiceBus(
+        serviceBusNamespace.Trim(),
+        AzureIdentity.Credential(builder.Configuration),
+        o =>
+        {
+            if (!string.IsNullOrWhiteSpace(workQueue))
+            {
+                o.WorkQueueName = workQueue.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(signalQueue))
+            {
+                o.SignalQueueName = signalQueue.Trim();
+            }
+        });
+}
+
 builder.Services
     .AddMcpServer()
     .WithHttpTransport(o => o.Stateless = true)
     .WithTools<AuthenticatedTools>()
     .WithDurableTasks(o =>
     {
+        // Stored requests are encrypted with the key ring below.
+        o.UseDataProtection();
+
+        // REF-017: browser origins allowed on /mcp; none by default.
+        foreach (var origin in builder.Configuration.GetSection("Authentication:AllowedOrigins").GetChildren())
+        {
+            if (origin.Value is not null)
+            {
+                o.AllowedOrigins.Add(origin.Value);
+            }
+        }
+
         // Every other option binds from the Tasks section inside the library.
         var connectionString = RequiredConnectionString(builder.Configuration);
         var control = builder.Configuration.GetConnectionString("TasksControl");
@@ -61,18 +99,6 @@ builder.Services
         {
             o.UsePostgreSql(connectionString);
         }
-
-        // Stored requests are encrypted with the key ring below.
-        o.UseDataProtection();
-
-        // REF-017: browser origins allowed on /mcp; none by default.
-        foreach (var origin in builder.Configuration.GetSection("Authentication:AllowedOrigins").GetChildren())
-        {
-            if (origin.Value is not null)
-            {
-                o.AllowedOrigins.Add(origin.Value);
-            }
-        }
     });
 
 var gracePeriod = builder.Configuration.GetValue("Tasks:TerminationGracePeriodSeconds", 30);
@@ -85,7 +111,7 @@ var applicationName = builder.Configuration["Sample:DataProtectionApplicationNam
 // REF-026: optionally wrapped with an Azure Key Vault key; a malformed key id stops the start (REF-027).
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName(applicationName);
 var keysProtected = KeyRingProtection.Apply(dataProtection, builder.Configuration);
-builder.Services.AddSingleton(services =>
+builder.Services.AddSingleton<IKeyRingStore>(services =>
 {
     var connectionString = RequiredConnectionString(services.GetRequiredService<IConfiguration>());
     return sqlServer
@@ -94,7 +120,7 @@ builder.Services.AddSingleton(services =>
 });
 builder.Services
     .AddOptions<KeyManagementOptions>()
-    .Configure<DatabaseKeyRing>((o, keyRing) => o.XmlRepository = keyRing);
+    .Configure<IKeyRingStore>((o, keyRing) => o.XmlRepository = keyRing);
 
 if (settings is not null)
 {
@@ -217,3 +243,6 @@ static string RequiredConnectionString(IConfiguration configuration) =>
     configuration.GetConnectionString("Tasks") is { Length: > 0 } value
         ? value
         : throw new InvalidOperationException("Set the connection string ConnectionStrings:Tasks.");
+
+// REF-040: lets a test project host this entry point in process (WebApplicationFactory<Program>).
+public partial class Program;
