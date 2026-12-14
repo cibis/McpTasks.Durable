@@ -6,7 +6,7 @@ the NuGet release pipeline, and the Azure guide for developers (`deploy/azure/SE
 Nothing here is run against a real account by agents; every row is verified locally (`Test-AzureScripts.ps1`,
 `az bicep build` and `lint`, YAML parse) or by review, and a run against Azure is done by a person. The on-demand
 environment, the hosting profile, the Azure tests and the runtime board are verified against Azure with a developer's
-own login; the GitHub workflows `pr`, `azure` (fast and full) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed with the OIDC CI identity, 1.0.0-preview.1 is on NuGet (four packages, published by that pipeline), and rows marked (verify) are unverified. The current version is 1.0.0-preview.2 with five packages (CLD-035); the release pipeline has not run for it and the workflows do not yet name the Service Bus package (CLD-032, CLD-033 **(verify)**).
+own login; the GitHub workflows `pr`, `azure` (fast and full) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed with the OIDC CI identity, 1.0.0-preview.1 (four packages) and 1.0.0-preview.2 (five packages, CLD-035) are on NuGet, published by that pipeline (rehearsal, publish, verification, GitHub release; CLD-032, CLD-033), and rows marked (verify) are unverified. The current version is 1.0.0-preview.2.
 Stores and broker in Azure. The library supports PostgreSQL and SQL Server (and Azure SQL), with the optional signal
 broker (Azure Service Bus, optional with both, DD-14). A registered broker switches an instance to broker mode
 (wake-ups and signals instead of polling; the leader runs on a schedule, DD-15); without one it runs in polling mode
