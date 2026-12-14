@@ -54,8 +54,8 @@ scenarios; the authenticated sample in Azure. Kubernetes is not supported (DD-11
 
 ## Not verified
 
-- The Azure system-scenario stage (`AZURE_STAGE2`) has not run; the Azure `fast` and `full` tiers and the release pipeline (rehearsal, publish and verification of the published packages) have run on a hosted runner. 1.0.0-preview.1 is published to NuGet.
-- The Service Bus broker has run on Azure (tier `broker` and the parity run, with Azure SQL); its leader-session take-over under failure is unmeasured (DD-14). PostgreSQL with the broker is tested only locally with the in-memory broker. The GitHub workflows do not run the `broker` tier.
+- The Azure system-scenario stage (`AZURE_STAGE2`) has not run; the Azure `fast` and `full` tiers and the release pipeline (rehearsal, publish and verification of the published packages) have run on a hosted runner. 1.0.0-preview.1 and 1.0.0-preview.2 are published to NuGet.
+- The Service Bus broker has run on Azure (tier `broker` and the parity run, with Azure SQL); its leader-session take-over under failure is unmeasured (DD-14). PostgreSQL with the broker is tested only locally with the in-memory broker. The GitHub workflows do not run the `broker` tier (the release pipeline publishes the broker package).
 - Residual broker risk: a crash or ended request between a cancel or answer write and its signal, with no repeat by the client, lets a cancelled tool run to its end or an answered wait reach its input timeout (DD-14).
 - Microsoft Entra ID as the identity provider, including whether it accepts the MCP Inspector's login request.
 - Azure SQL Managed Instance; PgBouncer; soak, envelope and cleaner catch-up tests; availability-group failover;
