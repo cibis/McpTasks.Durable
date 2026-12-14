@@ -84,7 +84,7 @@ This is the trial setup. Before real users:
   needs a shared Data Protection key ring and one application name on every instance, or register your own
   `IMcpTaskRequestProtector`. Results, answers and status messages are never encrypted by the library.
 
-More is in the [repository](https://github.com/cibis/McpTasks.Durable/blob), not in the packages:
+More is in the [repository](https://github.com/cibis/McpTasks.Durable), not in the packages:
 
 - Guides: [getting started](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/getting-started.md), [PostgreSQL](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/postgresql.md),
   [SQL Server](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/sqlserver.md), [signal broker](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/signal-broker.md),
