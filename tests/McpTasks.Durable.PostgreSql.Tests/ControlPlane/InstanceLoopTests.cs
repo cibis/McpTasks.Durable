@@ -154,10 +154,12 @@ public sealed class InstanceLoopTests(TestServer server) : IServerTests
             nameof(Statistics_WhileRunning_AreRefreshedEveryInterval),
             ("gaps_ms", TimingReport.List(gaps)),
             ("span2to4_ms", TimingReport.Ms(span)),
-            ("bounds", $"span2to4 {TimingReport.Bounds(3.5, 6)}, gap2/gap3 >= 1000, gap1 not checked"));
+            ("bounds", $"span2to4 {TimingReport.Bounds(3.5, 6)}, gap2+gap3 >= 3000, gap1 not checked"));
         Assert.True(
             span >= TimeSpan.FromSeconds(3.5) && span <= TimeSpan.FromSeconds(6), report);
-        Assert.All(gaps.Skip(1), gap => Assert.True(gap >= TimeSpan.FromSeconds(1), report));
+        // A delayed refresh is followed by an early one on a loaded runner: bound the two gaps together
+        // (two intervals, 3.2 s at least); a double refresh still fails.
+        Assert.True(gaps[1] + gaps[2] >= TimeSpan.FromSeconds(3), report);
     }
 
     /// <summary>Starts the instance if need be and lets it claim one new task.</summary>
