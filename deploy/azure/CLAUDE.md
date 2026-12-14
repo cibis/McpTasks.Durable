@@ -59,6 +59,9 @@ it is validated locally.
 - **Role check** (CLD-058): the object id of the signed-in user is the assignee (`Get-RoleAssigneeCandidates`); advisory only.
 - Teardown runs under `always()`; an hourly sweeper catches the rest; a budget guard fails the run above the
   agreed estimate (CLD-017: default 1.00 USD per run).
+- The GitHub Environment `azure` has no required reviewers: an `azure` run starts without a person's approval.
+  The cost control is the manual start (`workflow_dispatch` only), the cost guard and budget, and the
+  least-privilege CI identity. `azure-teardown` has none either; `nuget-publish` keeps its required reviewers.
 - Never one database per test class: fixed groups only (at most 4), at most 6 databases per run (1 fast + 4 groups + 1 system).
 - PostgreSQL is never used in Azure: no PostgreSQL step in any Azure tier.
 - The Azure system stage proves only what the Azure driver runs (LT-L3, CH-15). Never write text that promises

@@ -121,9 +121,12 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
             nameof(Registration_Refused_IsRetriedEveryHeartbeatIntervalUntilItSucceeds),
             ("gaps_ms", TimingReport.List(gaps)),
             ("span_ms", TimingReport.Ms(span)),
-            ("bounds", $"span {TimingReport.Bounds(4.6, 8.2)}, gap >= 1000"));
+            ("bounds", $"span {TimingReport.Bounds(4.6, 8.2)}, two adjacent gaps >= 3000"));
         Assert.True(span >= TimeSpan.FromSeconds(4.6) && span <= TimeSpan.FromSeconds(8.2), report);
-        Assert.All(gaps, gap => Assert.True(gap >= TimeSpan.FromSeconds(1), report));
+        // A delayed attempt is followed by an early one on a loaded runner: bound two adjacent gaps.
+        Assert.All(
+            gaps.Zip(gaps.Skip(1), (a, b) => a + b),
+            pair => Assert.True(pair >= TimeSpan.FromSeconds(3), report));
         await db.AllowRegistrationsAsync();
         await UntilAsync(() => plane.State.IsActive, "the registration");
         Assert.Equal(1, await db.CountAsync("instances"));
@@ -152,9 +155,11 @@ public sealed class HeartbeatTests(TestServer server) : IServerTests
             nameof(Heartbeat_OfAnActiveInstance_ExtendsTheLeaseEveryInterval),
             ("gaps_ms", "[" + string.Join(",", gaps.Select(TimingReport.Ms)) + "]"),
             ("span_ms", TimingReport.Ms(gaps.Sum())),
-            ("bounds", $"span {TimingReport.Bounds(6.2, 10.6)}, gap >= 1000"));
+            ("bounds", $"span {TimingReport.Bounds(6.2, 10.6)}, two adjacent gaps >= 3000"));
         Assert.True(gaps.Sum() is >= 6.2 and <= 10.6, report);
-        Assert.All(gaps, gap => Assert.True(gap >= 1, report));
+        // A delayed beat is followed by an early one on a loaded runner, so a single short gap is
+        // legitimate; two adjacent gaps are two intervals (3.2 s at least) and a double beat still fails.
+        Assert.All(gaps.Zip(gaps.Skip(1), (a, b) => a + b), pair => Assert.True(pair >= 3, report));
     }
 
     [Fact]

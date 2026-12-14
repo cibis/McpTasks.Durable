@@ -5,8 +5,9 @@ name: azure
 run-name: azure ${{ inputs.tier }} ${{ github.sha }}
 
 # Azure fast and full tiers (CLD-021). Started by hand only (workflow_dispatch); there is no schedule.
-# Every job that touches Azure uses the GitHub Environment `azure` (its required reviewers are the cost
-# control); teardown uses `azure-teardown` (no reviewers) so cleanup never waits for a person.
+# Every job that touches Azure uses the GitHub Environment `azure` (no required reviewers: a run starts
+# without a person's approval; the cost control is the manual start, the cost guard and budget, and the
+# least-privilege CI identity); teardown uses `azure-teardown` (no reviewers) so cleanup never waits for a person.
 # Actions are pinned to full commit SHAs; the readable version is in a trailing comment.
 
 on:
