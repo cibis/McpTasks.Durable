@@ -97,8 +97,18 @@ internal sealed partial class ProviderDatabase : IAsyncDisposable
     public async Task<Guid> RegisterAsync(Guid? instanceId = null)
     {
         var id = instanceId ?? StorageIds.NewInstanceId();
-        await using var connection = await OpenAsync(ConnectionPlane.Heartbeat);
-        Control.Register(connection, id, Lease, labels: null);
+        // Arranging is not under test: it runs under long statement limits of its own, as the first
+        // statement on a loaded Azure SQL database took longer than the default (run 49186681571).
+        await using var arranging = Services(
+            Database.App,
+            configure: options =>
+            {
+                options.DataStatementTimeout = TimeSpan.FromSeconds(30);
+                options.ControlStatementTimeout = TimeSpan.FromSeconds(30);
+            });
+        await using var connection = await arranging.GetRequiredService<ITaskStorageProvider>()
+            .OpenConnectionAsync(ConnectionPlane.Heartbeat, Token);
+        arranging.GetRequiredService<IControlStatements>().Register(connection, id, Lease, labels: null);
         return id;
     }
 
