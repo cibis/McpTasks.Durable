@@ -55,6 +55,11 @@ param(
     # (A dry run also accepts a placeholder such as <your object id>.)
     [string]$DataPrincipalId = '',
     [ValidateSet('User', 'ServicePrincipal', 'Group')][string]$DataPrincipalType = 'User',
+    # Opt-in (CLD-077), never passed by the CI: Application Insights on the hosting workspace, an action group and the
+    # alert rules (needs -DeployHosting; pass the same switch in every deployment of a run). -AlertEmails are the
+    # receivers of the action group: your own values, none by default.
+    [switch]$DeployMonitoring,
+    [string[]]$AlertEmails = @(),
     [switch]$DryRun
 )
 
@@ -83,6 +88,9 @@ if ($DryRun) {
     if ($DeployServiceBus) {
         Write-Host "[dry-run] Service Bus namespace $($names.ServiceBus) (Standard, local auth off), queues work and signals; roles Azure Service Bus Data Sender and Data Receiver for $(if ($DataPrincipalId) { "the test identity $DataPrincipalId ($DataPrincipalType)" } else { 'no test identity' })"
         if ($DeployHosting) { Write-Host "[dry-run] Service Bus namespace $($names.AppServiceBus) of the sample server (its own, never used by the tests), the same queues; the same roles for the managed identity" }
+    }
+    if ($DeployMonitoring -and $DeployHosting) {
+        Write-Host "[dry-run] monitoring (CLD-077): workspace-based Application Insights, its connection string as a secret of the app (APPLICATIONINSIGHTS_CONNECTION_STRING), an action group with $(@($AlertEmails).Count) e-mail receiver(s), alert rules (see SETUP.md section 25)"
     }
     if ($DeployHosting) { Write-Host "[dry-run] sample server provider sqlserver$(if ($DeployServiceBus) { ", with the signal broker on $($names.AppServiceBus)" })" }
     Write-Host "[dry-run] parameter expiresAt = '$ExpiresAt'$(if (-not $ExpiresAt) { ' (empty: the template computes expires from the deployment time)' })"
@@ -137,6 +145,8 @@ $parameters = [ordered]@{
     appServiceBusName       = @{ value = $(if ($DeployServiceBus -and $DeployHosting) { $names.AppServiceBus } else { '' }) }
     dataPrincipalId         = @{ value = $DataPrincipalId }
     dataPrincipalType       = @{ value = $DataPrincipalType }
+    deployMonitoring        = @{ value = [bool]$DeployMonitoring }
+    alertEmails             = @{ value = @($AlertEmails | Where-Object { $_ }) }
 }
 $doc = [ordered]@{
     '$schema'      = 'https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentParameters.json#'

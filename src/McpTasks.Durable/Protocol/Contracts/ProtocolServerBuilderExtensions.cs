@@ -62,6 +62,7 @@ internal static class ProtocolServerBuilderExtensions
         services.AddSingleton<TaskAdmission>();
         services.AddSingleton<PollIntervals>();
         services.AddSingleton<GetRateLimiter>();
+        services.AddSingleton<WriteRateLimiter>();
         services.AddSingleton<CancelNotifier>();
         services.AddSingleton<TaskRequests>();
         services.TryAddSingleton<ITaskToolInvoker, ReplayToolInvoker>();

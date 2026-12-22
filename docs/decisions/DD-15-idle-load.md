@@ -4,7 +4,7 @@
 - **Scheduled leader (broker mode).** The leader keeps timers in memory instead of a 5 s cycle:
   - a lease check per instance at its lease expiry;
   - a deadline per unfinished task at `expiresAt`;
-  - a wake-up check per queued task every 30 s;
+  - a wake-up check every 10 s: one read of the tools that have a task queued for 30 s or more, one wake-up per tool;
   - the cleaner at the earliest `delete_after`, at least every 10 min (SQL only);
   - a safety scan every 30 min.
 
@@ -17,7 +17,7 @@
 
 ## Why
 An idle deployment should not query the database every few hundred milliseconds. In broker mode, the
-only remaining idle accesses are heartbeats and one lease read per instance per lease period.
+only remaining idle accesses are heartbeats (one per instance every 5 s), the database health sampling (three statements per instance every 30 s) and one lease read per instance per lease period.
 
 ## Consequences
 - **Leader memory.** The leader holds one timer per unfinished task, about 100 bytes each.

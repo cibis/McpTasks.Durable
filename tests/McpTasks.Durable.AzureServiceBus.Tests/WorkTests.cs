@@ -32,6 +32,76 @@ public sealed class WorkTests
     }
 
     [Fact]
+    [Trait("Req", "SBR-013")]
+    [Trait("Req", "SBR-014")]
+    [Trait("Req", "SBR-002")]
+    public async Task Announce_SecondCallWithinTheSpacing_IsCoveredByATrailingWakeUp()
+    {
+        await using var harness = new BrokerHarness();
+        var tool = BrokerHarness.NewTool();
+
+        await harness.Broker.AnnounceWorkAsync(new McpTaskWork(tool), Token);
+        await harness.Broker.AnnounceWorkAsync(new McpTaskWork(tool), Token);
+
+        // The first goes at once; the follower is covered by one trailing send about 500 ms after it.
+        var messages = await harness.CollectRawWorkAsync(tool, expected: 2);
+        Assert.Equal(2, messages.Count);
+        Assert.All(messages, message => Assert.Null(message.SessionId));
+    }
+
+    [Fact]
+    [Trait("Req", "SBR-013")]
+    public async Task Announce_ManyCallsOfOneTool_SendMuchFewerMessagesAndEveryFollowerIsCovered()
+    {
+        await using var harness = new BrokerHarness();
+        var tool = BrokerHarness.NewTool();
+        const int calls = 40;
+
+        for (var i = 0; i < calls; i++)
+        {
+            await harness.Broker.AnnounceWorkAsync(new McpTaskWork(tool), Token);
+        }
+
+        // One leading send, one per 16 followers and a trailing send (4 when the calls take under 500 ms);
+        // a slow link may add a leading send or two, never one per call.
+        var messages = await harness.CollectRawWorkAsync(tool, expected: 4);
+        Assert.InRange(messages.Count, 2, calls / 4);
+    }
+
+    [Fact]
+    [Trait("Req", "SBR-013")]
+    public async Task Announce_DifferentTools_AreLimitedSeparately()
+    {
+        await using var harness = new BrokerHarness();
+        var a = BrokerHarness.NewTool();
+        var b = BrokerHarness.NewTool();
+
+        await harness.Broker.AnnounceWorkAsync(new McpTaskWork(a), Token);
+        await harness.Broker.AnnounceWorkAsync(new McpTaskWork(b), Token);
+
+        // Each tool's first call goes at once: both wake-ups arrive without any trailing send.
+        var messages = await harness.CollectRawWorkAsync([a, b], expected: 2);
+        Assert.Equal(1, messages.Count(message => message.Subject == a));
+        Assert.Equal(1, messages.Count(message => message.Subject == b));
+    }
+
+    [Fact]
+    [Trait("Req", "SBR-014")]
+    [Trait("Req", "SBR-009")]
+    public async Task Dispose_WithAScheduledTrailingWakeUp_SendsItBeforeClosing()
+    {
+        var tool = BrokerHarness.NewTool();
+        var harness = new BrokerHarness();
+        await harness.Broker.AnnounceWorkAsync(new McpTaskWork(tool), Token);
+        await harness.Broker.AnnounceWorkAsync(new McpTaskWork(tool), Token);
+
+        await harness.DisposeAsync();
+
+        await using var reader = new BrokerHarness();
+        Assert.Equal(2, (await reader.CollectRawWorkAsync(tool, expected: 2)).Count);
+    }
+
+    [Fact]
     [Trait("Req", "SBR-002")]
     public async Task Announce_OfAnEmptyToolName_ThrowsArgumentException()
     {

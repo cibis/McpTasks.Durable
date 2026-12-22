@@ -124,10 +124,11 @@ public sealed class BrokerModeTests(TestServer server) : IServerTests
         var taskId = (await CallAsync(client)).Success["taskId"]!.GetValue<string>();
         var task = await UntilStatusAsync(client, taskId, "completed", TimeSpan.FromSeconds(60));
 
-        // The call's own wake-up was lost; the leader's check 30 s later announced the tool again.
+        // The call's own wake-up was lost; the leader's check, 30 to 40 s after the task was queued
+        // (every 10 s, for tasks queued 30 s or more), announced the tool again.
         Assert.Contains("ran on B", task["result"]!.ToJsonString(), StringComparison.Ordinal);
         Assert.Equal(1, b.Runs);
-        Assert.True(clock.Elapsed >= TimeSpan.FromSeconds(25), $"Completed after {clock.Elapsed}.");
+        Assert.True(clock.Elapsed >= TimeSpan.FromSeconds(28), $"Completed after {clock.Elapsed}.");
         Assert.True(broker.Announced.Skip(announced).Count(w => w == new McpTaskWork(ToolName)) >= 2);
         Assert.Contains(
             broker.LeaderSent,

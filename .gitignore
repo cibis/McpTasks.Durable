@@ -91,3 +91,7 @@ CLAUDE.local.md
 /eng/inspector-e2e/node_modules/
 /eng/inspector-e2e/reports/
 /eng/inspector-e2e/.state/
+
+# Python bytecode
+__pycache__/
+*.pyc

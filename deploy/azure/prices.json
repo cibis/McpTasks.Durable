@@ -23,6 +23,14 @@
     "perMillionOperationsBeyond": 0.80,
     "note": "Service Bus Standard, list price base charge 0.0135 USD per hour of the namespace, billed per started hour (verify), 13 million operations a month included and 0.80 USD per million beyond. A test run stays far inside the included operations, so the estimate counts only the base hours (CLD-067)."
   },
+  "monitoring": {
+    "alertRulePerMonth": 1.50,
+    "ruleCount": 9,
+    "logIngestionPerGb": 2.30,
+    "logFreeGbPerMonth": 5,
+    "assumedIngestionGbPerMonth": 1,
+    "note": "Optional monitoring module (CLD-077). Log search alert rule: 1.50 USD per rule and month at an evaluation frequency of 5 minutes or longer (list price, verify; the rules of this template use 5 or 15 minutes), so 9 rules = 13.50 USD a month = 0.0185 USD per hour. Application Insights has no charge of its own: the telemetry is workspace data, Log Analytics pay-as-you-go ingestion 2.30 USD per GB with the first 5 GB a month free per billing account (list price, verify). The sample server with a few instances exports well below 1 GB a month; the figure is an assumption, check the real size in the workspace (table Usage). Action group e-mail: the first 1 000 a month are free. Not part of the run estimate of Get-RunCostEstimate (usage priced, tiny against the databases): SETUP.md section 25 states the amounts."
+  },
   "runnerPerMinute": 0.008,
   "runnerNote": "GitHub Actions standard Linux runner list price (verify). Reported separately; free for public repositories and within the free minutes of a private one."
 }

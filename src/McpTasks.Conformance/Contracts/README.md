@@ -25,8 +25,8 @@ the health checks tagged `ready` are healthy, if any are registered.
 The suite expects of any store: `tasks/get`, `tasks/update` and `tasks/cancel` of a task that is
 missing, expired or another caller's fail with the same error; `tasks/update` and `tasks/cancel` of a
 task the caller can read are acknowledged, also when they change nothing. Every test fails when a
-reply, or the error of a task, carries a code that MCP reserves and does not define (`-32099` to
-`-32023`, CNF-010).
+reply, or the error of a task, carries a code from `-32099` to `-32020` other than `-32020`, `-32021`
+and `-32022` (CNF-010).
 
 What only McpTasks is held to, such as the refusal of answers that do not fit their request (PRO-034),
 `subscriptions/listen` (PRO-070) and the MCP transport rules (CNF-009), is in
@@ -84,6 +84,10 @@ public abstract class DurableTasksFixture : McpTaskStoreFixture
 
     // Cut this instance off from the database until the next reset. Its process stays alive.
     public abstract ValueTask CrashAsync(ConformanceInstance instance, CancellationToken cancellationToken);
+
+    // Text describing stored state and database sessions, appended to the failure message of the
+    // crash tests. Default: empty. The SQL Server fixture overrides it.
+    public virtual ValueTask<string> DescribeStateAsync(CancellationToken cancellationToken);
 
     // Run the server's `migrate` command (HST-036) with this provider selection; throws if it fails.
     protected ValueTask ApplySchemaAsync(
@@ -171,8 +175,9 @@ mode, as above. The PostgreSQL fixture has no such mode.
 SqlClient caches DNS by host name only, so instances that differ only by port could be rerouted to each
 other's forwarder after a cut; hence the own address and the own user. If the own address cannot be bound,
 127.0.0.1 is used and a fixture note says so. Instances reach the server through their forwarders by
-address and name the real host in `HostNameInCertificate`. The fixture notes list host and user per instance. Fixtures of one process wait for each other in this mode, so test classes run one
-at a time whatever the xUnit parallelism.
+address and name the real host in `HostNameInCertificate`. The fixture notes list host and user per instance.
+Fixtures of one process wait for each other in this mode, so test classes run one at a time whatever
+the xUnit parallelism.
 
 ## Timers (CNF-007)
 

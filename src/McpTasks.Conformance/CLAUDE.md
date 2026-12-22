@@ -21,4 +21,8 @@ the compiler enforces it (no `InternalsVisibleTo`), the scope guard hides implem
 ## Layout
 `Contracts/` fixture API · `Fixtures/` McpTasks fixture, PostgreSQL and SQL Server containers ·
 `Harness/` internal: hosts, wire client, tools, waiting, common test base ·
-`Store/` single-instance tests · `CrossInstance/` two-pipeline tests.
+`Store/` single-instance tests (any store, and McpTasks-only partial classes) ·
+`CrossInstance/` two-pipeline tests (any store, and McpTasks-only).
+
+External SQL Server mode (`MCPTASKS_SQLSERVER_CONNECTION`, CNF-011 to CNF-013) is described in
+`Contracts/README.md`; container fixtures need Docker.

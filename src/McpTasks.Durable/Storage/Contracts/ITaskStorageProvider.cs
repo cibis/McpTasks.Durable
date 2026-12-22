@@ -78,6 +78,21 @@ internal interface ITaskStorageProvider
     public string UtcNowSql => "CURRENT_TIMESTAMP";
 
     /// <summary>
+    /// The SQL expression for the time that is the given number of seconds before
+    /// <paramref name="timeSql"/>, comparable with the schema's UTC time columns. Both arguments are
+    /// fixed text of the shared statement (a column, <see cref="UtcNowSql"/> or a parameter name),
+    /// never built from input.
+    /// </summary>
+    /// <param name="timeSql">A SQL expression for a UTC time.</param>
+    /// <param name="secondsParameter">The name of an integer parameter, such as <c>@age</c>.</param>
+    /// <remarks>
+    /// STO-061. The default is PostgreSQL's form; a provider whose database has no interval
+    /// arithmetic of that form (SQL Server: <c>DATEADD</c>) overrides it.
+    /// </remarks>
+    public string SubtractSecondsSql(string timeSql, string secondsParameter) =>
+        $"({timeSql} - {secondsParameter} * INTERVAL '1 second')";
+
+    /// <summary>
     /// Runs the provider's startup checks. Returns only the failed ones. The schema version is not
     /// one of them: a missing, older or newer schema is never reported here and does not make the
     /// checks throw, and objects added by a later version are not findings.

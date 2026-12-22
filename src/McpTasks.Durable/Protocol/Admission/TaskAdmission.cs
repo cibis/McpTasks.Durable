@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using McpTasks.Durable.ControlPlane.Contracts;
 using McpTasks.Durable.Hosting.Contracts;
@@ -19,7 +20,7 @@ using ModelContextProtocol.Server;
 namespace McpTasks.Durable.Protocol.Admission;
 
 /// <summary>Turns a client's <c>tools/call</c> into a queued task, or refuses it.</summary>
-/// <remarks>PRO-001, PRO-003, PRO-005, PRO-007, PRO-008, PRO-012, PRO-013, PRO-019, PRO-072, PRO-076</remarks>
+/// <remarks>PRO-001, PRO-003, PRO-005, PRO-007, PRO-008, PRO-012, PRO-013, PRO-019, PRO-072, PRO-076, PRO-080, PRO-083</remarks>
 internal sealed class TaskAdmission(
     IServiceProvider services,
     ITaskToolCatalog catalog,
@@ -33,6 +34,7 @@ internal sealed class TaskAdmission(
     ITaskReader reader,
     IOptions<DurableTasksOptions> options,
     IMcpTasksMetrics metrics,
+    IMcpTasksTracing tracing,
     TimeProvider timeProvider,
     ILogger<TaskAdmission> logger,
     ISignalPublisher? signals = null)
@@ -55,14 +57,53 @@ internal sealed class TaskAdmission(
             throw new McpProtocolException($"Unknown tool: '{toolName}'", McpErrorCode.InvalidParams);
         }
 
+        // The call span of TEL-013: a refusal is outcome rejected, a failed database call is an error.
+        using var span = tracing.StartCall(toolName);
+        try
+        {
+            var result = await AdmitAsync(request, toolName, span, cancellationToken).ConfigureAwait(false);
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Ok);
+            return result;
+        }
+        catch (McpProtocolException exception) when (exception.Data["reason"] is string reason)
+        {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Rejected, reason);
+            throw;
+        }
+        catch (Exception exception)
+            when (exception is not (McpProtocolException or OperationCanceledException))
+        {
+            tracing.SetInfrastructureFailure(span);
+            throw;
+        }
+    }
+
+    private async ValueTask<ResultOrAlternate<CallToolResult>> AdmitAsync(
+        RequestContext<CallToolRequestParams> request,
+        string toolName,
+        System.Diagnostics.Activity? span,
+        CancellationToken cancellationToken)
+    {
         if (instance.IsFenced)
         {
             throw refusals.Call(CallRejectionReason.Fenced);
         }
 
-        var owner = await RequestOwners.ResolveAsync(request, services, cancellationToken).ConfigureAwait(false);
-        var taskId = StorageIds.NewTaskId();
+        var owner = await RequestOwners.ResolveAsync(request, services, logger, cancellationToken)
+            .ConfigureAwait(false);
         var settings = options.Value;
+
+        // Measured as the request will be stored, before protection and before any database use (PRO-080).
+        if (JsonSerializer.SerializeToUtf8Bytes<JsonNode?>(request.JsonRpcRequest.Params).Length
+            > settings.MaxArgumentsBytes)
+        {
+            logger.ArgumentsTooLarge();
+            throw new McpProtocolException(
+                "The call is larger than the allowed MaxArgumentsBytes.",
+                McpErrorCode.InvalidParams);
+        }
+
+        var taskId = StorageIds.NewTaskId();
 
         var inserted = false;
         try
@@ -113,6 +154,8 @@ internal sealed class TaskAdmission(
             // Only releasing the connection is left to fail here, and the task is already queued.
             logger.StoredCallConnectionFailed(taskId, exception);
         }
+
+        tracing.SetTaskId(span, TaskIds.ToWire(taskId));
 
         // In memory, both modes: ends the instance loop's idle back-off (PRO-076, CTL-069).
         signals?.TaskEnqueued();

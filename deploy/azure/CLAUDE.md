@@ -56,6 +56,11 @@ it is validated locally.
   for the test identity and the managed identity. The sample server always runs on SQL Server; with a namespace it
   runs with the broker. The broker tier runs only through `Invoke-AzureTier.ps1` with the developer's own login and
   always drops the environment in `finally`. PostgreSQL never runs in Azure.
+- **Monitoring, opt-in** (CLD-077 to CLD-080, SETUP.md section 25): `modules/monitoring.bicep` (workspace-based Application
+  Insights, action group, nine log alert rules on `AppMetrics`) and `modules/log-workspace.bicep`. Default off; only the
+  parity run turns it on. The connection string is a secure module output wired to the app, never a file value or an
+  output of `main.bicep`; `alertEmails` is empty by default and no address is ever committed. A new alert needs a row in
+  the rule list, its text in SETUP.md 25.2 and a line in the self-test.
 - **Role check** (CLD-058): the object id of the signed-in user is the assignee (`Get-RoleAssigneeCandidates`); advisory only.
 - Teardown runs under `always()`; an hourly sweeper catches the rest; a budget guard fails the run above the
   agreed estimate (CLD-017: default 1.00 USD per run).
@@ -91,8 +96,7 @@ it is validated locally.
 on-demand environment, "Credentials", tests that are not automatic) · `.github/workflows/` (`pr`, `azure`, `azure-sweeper`,
 `release`, `auth-tests`: manual only, CLD-055) · `eng/azure/` helper scripts (bootstrap, cost estimate, verify clean, sweeper, `Test-KeyRingProtected.ps1`; the developer
 environment `Start-AzureEnv.ps1` / `Stop-AzureEnv.ps1` / `Show-AzureEnv.ps1` with `AzureEnvCommon.ps1`; the tier runner
-`Invoke-AzureTier.ps1` (broker); the parity runner `Invoke-AzureParity.ps1` (sqlserver and broker, the same three stages, CLD-073 to CLD-075, SETUP.md section 24); self-test
-`Test-AzureScripts.ps1`; the drift guard `Test-SetupDocs.ps1`, CLD-053) · `eng/release/` release scripts (`Get-ReleaseVersion`, `Test-Packages`,
+`Invoke-AzureTier.ps1` (broker); the parity runner `Invoke-AzureParity.ps1` (sqlserver and broker, the same three stages, CLD-073 to CLD-075, SETUP.md section 24); the load measurement runner `Invoke-AzureLoadMeasure.ps1` with `LoadMeasureCommon.ps1` and `Measure-LoadClient.py` (polling and broker cells, caps, always torn down, CLD-081 to CLD-083, SETUP.md section 26); self-test `Test-AzureScripts.ps1`; the drift guard `Test-SetupDocs.ps1`, CLD-053) · `eng/release/` release scripts (`Get-ReleaseVersion`, `Test-Packages`,
 `Test-TemplatePackage` (dormant: the template package is deferred), `Wait-NuGetIndex`, `New-ConsumerSmoke`; self-test `Test-ReleaseScripts.ps1`; the release list of five packages is `ReleaseCommon.ps1`, CLD-035) ·
 `eng/test-azure-fast.ps1` (the Azure fast tier `-Tier sqlserver`, default; `-Tier broker`; next to `eng/test-fast.ps1`).
 Not owned here: `eng/Test-NoSecrets.ps1`, `.gitleaks.toml`, `.githooks/` (repo level).

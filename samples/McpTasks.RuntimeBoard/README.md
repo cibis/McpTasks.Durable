@@ -12,8 +12,7 @@ It watches **PostgreSQL or SQL Server** (REF-034): the local Compose profiles, o
 (run the board on your machine, pointed at it; the database firewall must allow your address). Page and API
 are identical; the provider is chosen by `MCPTASKS_BOARD_PROVIDER`. The SQL Server connection is always
 encrypted (`Encrypt=False` is raised to `True`; the certificate is validated, so Azure SQL needs nothing
-more, and only the local container needs `TrustServerCertificate=True`). The Azure SQL path is verified
-on a real environment (REF-034 to REF-036).
+more, and only the local container needs `TrustServerCertificate=True`).
 
 ## Run with Compose
 

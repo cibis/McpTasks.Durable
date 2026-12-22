@@ -2,7 +2,8 @@
 // wraps the Data Protection key ring (CLD-040) and the hosting. For a developer environment without an external
 // image it also creates the run's container registry (CLD-056, deployRegistry). Opt-in, off by default (the CI
 // tiers are unchanged): the Service Bus namespace of the signal broker (CLD-067, deployServiceBus), with data roles
-// for the test identity and the app identity (CLD-068).
+// for the test identity and the app identity (CLD-068). Opt-in, off by default: monitoring (CLD-077, deployMonitoring):
+// Application Insights on the hosting workspace, an action group and the alert rules.
 // Everything lives in the group, so deleting the group removes everything (eng/azure/Invoke-AzureDown.ps1).
 //   az deployment sub create -l <location> -f main.bicep -p @main.parameters.json
 // Databases are NOT created here: each test phase deploys modules/sql-databases.bicep and deletes it after.
@@ -106,6 +107,17 @@ param dataPrincipalId string = ''
   'Group'
 ])
 param dataPrincipalType string = 'User'
+
+@description('Opt-in (CLD-077), needs deployHosting: a workspace-based Application Insights component on the hosting workspace, its connection string for the sample server, an action group and the alert rules of docs/guides/monitoring.md. Off by default: the CI and the cheap developer environments are unchanged. Pass the same value in every deployment of a run.')
+param deployMonitoring bool = false
+
+@description('E-mail addresses of the monitoring action group. Empty by default; the value is yours, never a file of the repository.')
+param alertEmails array = []
+
+@description('false deploys the alert rules disabled.')
+param alertRulesEnabled bool = true
+
+var monitoringOn = deployHosting && deployMonitoring
 
 var tags = union(extraTags, {
   purpose: purpose
@@ -215,6 +227,30 @@ module appServiceBus 'modules/service-bus.bicep' = if (appBroker) {
   }
 }
 
+// The Log Analytics workspace of the hosting: its own module so that the monitoring module can use it before the app.
+module hostingWorkspace 'modules/log-workspace.bicep' = if (deployHosting) {
+  scope: group
+  name: 'log-workspace'
+  params: {
+    location: location
+    tags: tags
+  }
+}
+
+// Application Insights, action group and alert rules (CLD-077): opt-in. The connection string is a secure output,
+// wired below to the app; it is not an output of this template.
+module monitoring 'modules/monitoring.bicep' = if (monitoringOn) {
+  scope: group
+  name: 'monitoring'
+  params: {
+    location: location
+    tags: tags
+    workspaceId: hostingWorkspace.?outputs.workspaceId ?? ''
+    alertEmails: alertEmails
+    alertRulesEnabled: alertRulesEnabled
+  }
+}
+
 module hosting 'modules/container-apps.bicep' = if (deployHosting) {
   scope: group
   name: 'hosting'
@@ -224,6 +260,8 @@ module hosting 'modules/container-apps.bicep' = if (deployHosting) {
     registryPull
   ]
   params: {
+    workspaceName: hostingWorkspace.?outputs.workspaceName ?? 'log-mcptasks'
+    appInsightsConnectionString: monitoring.?outputs.connectionString ?? ''
     serviceBusNamespace: appServiceBus.?outputs.fullyQualifiedNamespace ?? ''
     registryServer: registry.?outputs.loginServer ?? ''
     location: location
@@ -261,3 +299,5 @@ output keyVaultKeyUri string = keyVault.?outputs.keyUri ?? ''
 output appIdentityClientId string = keyVault.?outputs.identityClientId ?? ''
 output serviceBusNamespace string = serviceBus.?outputs.fullyQualifiedNamespace ?? ''
 output appServiceBusNamespace string = appServiceBus.?outputs.fullyQualifiedNamespace ?? ''
+output appInsightsName string = monitoring.?outputs.appInsightsName ?? ''
+output monitoringRuleCount int = monitoring.?outputs.ruleCount ?? 0

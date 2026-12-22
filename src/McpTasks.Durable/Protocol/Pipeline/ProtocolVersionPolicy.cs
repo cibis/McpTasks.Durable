@@ -4,6 +4,10 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Matching;
+using McpTasks.Durable.Hosting.Contracts;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
@@ -76,9 +80,18 @@ internal sealed class ProtocolVersionPolicy : MatcherPolicy, IEndpointSelectorPo
             return;
         }
 
-        using var buffer = new MemoryStream();
-        await request.Body.CopyToAsync(buffer, context.RequestAborted).ConfigureAwait(false);
-        var body = buffer.ToArray();
+        // Never more than the limit of PRO-082 in memory: a larger body is refused at the limit.
+        var limit = ProtocolLimits.MaxBufferedBodyBytes(
+            context.RequestServices.GetRequiredService<IOptions<DurableTasksOptions>>().Value);
+        if (request.ContentLength > limit || await ReadBodyAsync(request.Body, limit, context.RequestAborted)
+            .ConfigureAwait(false) is not { } body)
+        {
+            context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger<ProtocolVersionPolicy>()
+                .BodyTooLarge(limit);
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
 
         // A new stream for each reader: the request's pipe reader follows the stream it was made for.
         request.Body = new MemoryStream(body, writable: false);
@@ -114,6 +127,25 @@ internal sealed class ProtocolVersionPolicy : MatcherPolicy, IEndpointSelectorPo
 
         request.Body = new MemoryStream(body, writable: false);
         await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>The whole body, or null when it is longer than <paramref name="limit"/>; stops reading there.</summary>
+    private static async Task<byte[]?> ReadBodyAsync(Stream body, long limit, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await body.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > limit)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     private static bool NamesPerRequestMetadataVersion(JsonRpcRequest request) =>

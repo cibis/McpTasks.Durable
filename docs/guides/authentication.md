@@ -78,6 +78,7 @@ Full table in `samples/McpTasks.Sample.Authenticated/README.md`. In short:
 | `Authentication:ClockSkewSeconds` | `60` | Tolerance on `exp` and `nbf`, 0 to 600. |
 | `Authentication:KeyRefreshIntervalMinutes` | `15` | 5 to 1440. How old the cached signing keys may get before a background refresh; bounds how long a removed key is still accepted. |
 | `Authentication:UnknownKeyRefreshSeconds` | `30` | 1 to 300. Minimum gap between key refreshes forced by a token with an unknown key id; bounds how long a new key is refused. |
+| `Authentication:Scopes` | empty | Scopes published in the metadata and the 401 challenge (REF-039); does not change which tokens are accepted. |
 | `Authentication:AllowedOrigins:n` | none | Browser origins allowed on `/mcp`. |
 
 A token is accepted only when its signature verifies against the authority's published keys, `iss`
@@ -209,12 +210,7 @@ applications in the tenant; `tid` is the tenant. The sample uses `iss` and `sub`
 identity, a custom owner resolver using `tid` and `oid` is the place (HST-030), a decision for you (not verified:
 needs a tenant).
 
-**Record afterwards**: the Azure CLI and `dotnet` versions; the `ver`, `iss`, `aud` shapes you saw (with the
-tenant and application IDs removed); whether step 5 avoided the consent prompt; the status of the call
-with a v2.0 token, with a v1.0 token (set `requestedAccessTokenVersion` back to `null` to see it), with no
-token, and with a token for another application; whether `oid` and `sub` differ as described; the time to the
-first `401` after you remove the user's access; anything the sample refused that you expected it to accept.
-Then delete both registrations.
+Afterwards delete both registrations.
 
 ## Microsoft Entra ID (summary, all not verified: needs a tenant)
 
@@ -276,8 +272,8 @@ The sample caches the keys from discovery and does not fetch them per request. B
 
 ## How the rejection cases are tested locally
 
-The tests are in `tests/McpTasks.AuthenticatedSample.Tests` (written by the `system-tests` module
-from the REF rows and the sample README). They start the sample with
+The tests are in `tests/McpTasks.AuthenticatedSample.Tests` (written from the REF rows and the
+sample README). They start the sample with
 `Authentication__RequireHttpsMetadata=false` against a local test authority that serves a discovery
 document and keys, and mint tokens with those keys: wrong signature, issuer, audience, expired, no
 `sub`, unsigned, a header-only identity (`X-Sample-Owner`), a second caller's task id, `Origin`. No
@@ -309,5 +305,5 @@ and its pages Authorization Server Discovery and Security Considerations):
   client to compare `resource` with the URL it called (not verified with real clients).
 - Key rotation against a hosted authority. The behaviour in "Key rotation and revocation" is as measured
   against Keycloak; the removal bound of REF-033 is not part of the manual verification.
-- That the `scope` parameter in the challenge is not needed: the sample sends none (the specification
-  says SHOULD include `scope`; the sample has no scopes).
+- Which scope a given client requests: the challenge carries `scope` only when `Authentication:Scopes`
+  is set (the specification says SHOULD include `scope`).

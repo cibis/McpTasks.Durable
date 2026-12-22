@@ -415,6 +415,263 @@ public sealed class TaskStatementTests(TestServer server) : IServerTests
         Assert.Equal(2, await db.Statements.CountQueuedTasksAsync(connection, Issuer, Alice, Token));
     }
 
+    // STO-060: returning a claimed task to the queue
+
+    private const string ActiveRows =
+        "SELECT task_id, status, instance_id, queued_at, claimed_at, status_message, expires_at " +
+        "FROM mcptasks.active_tasks ORDER BY task_id";
+
+    private static async Task<bool> RequeueAsync(ProviderDatabase db, Guid task, Guid instance)
+    {
+        await using var connection = await db.OpenAsync();
+        return await db.Statements.RequeueTaskAsync(connection, task, instance, Token);
+    }
+
+    private static string Where(Guid task) => $"task_id = '{task}'";
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    public async Task Requeue_WorkingTaskOfTheInstanceWithNoInputRequest_QueuesItKeepingEverythingButTheClaim()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+        await using (var connection = await db.OpenAsync())
+        {
+            Assert.True(await db.Statements.UpdateStatusAsync(connection, task, owner, null, "half way", Token));
+        }
+
+        var before = Assert.IsType<ActiveTaskSnapshot>(await db.ReadAsync(task)).Row;
+
+        Assert.True(await RequeueAsync(db, task, owner));
+
+        var after = Assert.IsType<ActiveTaskSnapshot>(await db.ReadAsync(task)).Row;
+        Assert.Equal(ActiveTaskStatus.Working, before.Status);
+        Assert.Equal(ActiveTaskStatus.Queued, after.Status);
+        Assert.Null(after.InstanceId);
+        Assert.Null(after.ClaimedAt);
+        Assert.Equal(before.QueuedAt, after.QueuedAt);
+        Assert.Equal(
+            (before.TaskId, before.OwnerIssuer, before.OwnerSubject, before.ToolName, before.ToolVersion),
+            (after.TaskId, after.OwnerIssuer, after.OwnerSubject, after.ToolName, after.ToolVersion));
+        Assert.Equal(before.Request.ToArray(), after.Request.ToArray());
+        Assert.Equal(("half way", before.CreatedAt, before.ExpiresAt), (after.StatusMessage, after.CreatedAt, after.ExpiresAt));
+        Assert.Equal((1L, 0L), (await db.CountAsync("active_tasks"), await db.CountAsync("finished_tasks")));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    public async Task Requeue_ThenClaim_TheTaskKeepsItsPlaceInTheQueueAheadOfLaterOnes()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var requeued = await db.ClaimNewAsync(owner);
+        var later = await db.EnqueueAsync();
+        var last = await db.EnqueueAsync();
+        await db.SetTimeAsync("active_tasks", "queued_at", -100, Where(requeued));
+        await db.SetTimeAsync("active_tasks", "queued_at", -50, Where(later));
+        await db.SetTimeAsync("active_tasks", "queued_at", -10, Where(last));
+        Assert.True(await RequeueAsync(db, requeued, owner));
+        var other = await db.RegisterAsync();
+
+        var first = await db.ClaimAsync(other, maxTasks: 1);
+        var second = await db.ClaimAsync(other, maxTasks: 1);
+
+        Assert.Equal(requeued, Assert.Single(first.Tasks).TaskId);
+        Assert.Equal(later, Assert.Single(second.Tasks).TaskId);
+        foreach (var id in new[] { requeued, later })
+        {
+            Assert.Equal(other, Assert.IsType<ActiveTaskSnapshot>(await db.ReadAsync(id)).Row.InstanceId);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    public async Task Requeue_ThenTheSameInstanceClaimsAgain_GetsTheTaskWithAFreshClaimTime()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+        Assert.True(await RequeueAsync(db, task, owner));
+
+        var claim = await db.ClaimAsync(owner);
+
+        Assert.Equal(task, Assert.Single(claim.Tasks).TaskId);
+        var row = Assert.IsType<ActiveTaskSnapshot>(await db.ReadAsync(task)).Row;
+        Assert.Equal((ActiveTaskStatus.Working, owner), (row.Status, row.InstanceId));
+        Assert.NotNull(row.ClaimedAt);
+    }
+
+    [Theory]
+    [Trait("Req", "STO-060")]
+    [InlineData("unknown")]
+    [InlineData("finished")]
+    [InlineData("queued")]
+    [InlineData("owned by another instance")]
+    [InlineData("input required")]
+    [InlineData("answered request, working again")]
+    [InlineData("unanswered request, working again")]
+    public async Task Requeue_AnyOtherCase_ReturnsFalseAndChangesNothing(string kind)
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = Guid.NewGuid();
+        var instance = owner;
+        switch (kind)
+        {
+            case "unknown":
+                break;
+            case "finished":
+                task = await db.ClaimNewAsync(owner);
+                Assert.Equal(MoveOutcome.Moved, await db.MoveAsync(task, TaskTerminalStatus.Cancelled));
+                break;
+            case "queued":
+                task = await db.EnqueueAsync();
+                break;
+            case "owned by another instance":
+                task = await db.ClaimNewAsync(owner);
+                instance = await db.RegisterAsync();
+                break;
+            case "input required":
+                task = await db.ClaimNewAsync(owner);
+                Assert.True(await db.AskAsync(task, owner, Guid.NewGuid()));
+                break;
+            default:
+                task = await db.ClaimNewAsync(owner);
+                var request = Guid.NewGuid();
+                Assert.True(await db.AskAsync(task, owner, request));
+                if (kind.StartsWith("answered", StringComparison.Ordinal))
+                {
+                    Assert.Equal(AnswerWriteOutcome.Written, await db.AnswerAsync(task, request));
+                }
+
+                await using (var connection = await db.OpenAsync())
+                {
+                    Assert.True(await db.Statements.UpdateStatusAsync(
+                        connection, task, owner, ActiveTaskStatus.Working, "resuming", Token));
+                }
+
+                break;
+        }
+
+        var activeBefore = await db.Admin.RowsAsync(ActiveRows);
+        var finishedBefore = await db.CountAsync("finished_tasks");
+        var requestsBefore = await db.CountAsync("input_requests");
+
+        Assert.False(await RequeueAsync(db, task, instance));
+
+        Assert.Equal(activeBefore, await db.Admin.RowsAsync(ActiveRows));
+        Assert.Equal(finishedBefore, await db.CountAsync("finished_tasks"));
+        Assert.Equal(requestsBefore, await db.CountAsync("input_requests"));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    public async Task Requeue_Twice_SucceedsOnlyOnce()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+
+        var first = await RequeueAsync(db, task, owner);
+        var second = await RequeueAsync(db, task, owner);
+
+        Assert.Equal((true, false), (first, second));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    public async Task Requeue_MeetingAConcurrentMove_ReturnsFalseAndTheTaskNeverComesBack()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+        await using var mover = await db.OpenAsync();
+        await RunAsync(mover, "BEGIN TRANSACTION");
+        await db.Dialect.MoveAsync(
+            mover,
+            new MoveRequest(
+                task, TaskTerminalStatus.Cancelled, TaskTerminalReason.None, null, null, null, Hour, Hour),
+            Token);
+
+        var requeue = RequeueAsync(db, task, owner);
+        await db.Admin.WaitForLockWaiterAsync();
+        await RunAsync(mover, "COMMIT TRANSACTION");
+
+        Assert.False(await requeue);
+        Assert.Equal((0L, 1L), (await db.CountAsync("active_tasks"), await db.CountAsync("finished_tasks")));
+        Assert.Equal(
+            ["cancelled"], await db.Admin.RowsAsync("SELECT status FROM mcptasks.finished_tasks"));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    [Trait("Req", "STO-018")]
+    public async Task Requeue_RacingAnInputRequest_ExactlyOneWinsAndTheTaskIsInTheStateOfThatOne()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+        // Both statements wait on the row until it is released, so that they meet.
+        await using var holder = await db.OpenAsync();
+        await RunAsync(holder, "BEGIN TRANSACTION");
+        await RunAsync(holder, $"UPDATE mcptasks.active_tasks SET status_message = status_message WHERE {Where(task)}");
+
+        var requeue = RequeueAsync(db, task, owner);
+        var ask = db.AskAsync(task, owner, Guid.NewGuid());
+        await db.Admin.WaitForLockWaiterAsync();
+        await RunAsync(holder, "COMMIT TRANSACTION");
+        var requeued = await requeue;
+        var asked = await ask;
+
+        Assert.NotEqual(requeued, asked);
+        var rows = await db.Admin.RowsAsync("SELECT status FROM mcptasks.active_tasks");
+        Assert.Equal(requeued ? ["queued"] : ["input_required"], rows);
+        Assert.Equal(asked ? 1 : 0, await db.CountAsync("input_requests"));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    public async Task InputRequest_MeetingAConcurrentRequeue_IsRefusedAndTheTaskStaysQueued()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+        await using var holder = await db.OpenAsync();
+        await RunAsync(holder, "BEGIN TRANSACTION");
+        Assert.True(await db.Statements.RequeueTaskAsync(holder, task, owner, Token));
+
+        var ask = db.AskAsync(task, owner, Guid.NewGuid());
+        await db.Admin.WaitForLockWaiterAsync();
+        await RunAsync(holder, "COMMIT TRANSACTION");
+
+        Assert.False(await ask);
+        Assert.Equal(0, await db.CountAsync("input_requests"));
+        Assert.Equal(
+            ["queued"], await db.Admin.RowsAsync("SELECT status FROM mcptasks.active_tasks"));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-060")]
+    [Trait("Req", "STO-012")]
+    public async Task OwnerMove_MeetingAConcurrentRequeue_FindsTheTaskNoLongerOwnedAndChangesNothing()
+    {
+        await using var db = await CreateAsync(server);
+        var owner = await db.RegisterAsync();
+        var task = await db.ClaimNewAsync(owner);
+        await using var holder = await db.OpenAsync();
+        await RunAsync(holder, "BEGIN TRANSACTION");
+        Assert.True(await db.Statements.RequeueTaskAsync(holder, task, owner, Token));
+
+        var move = db.MoveAsync(task, owner: owner);
+        await db.Admin.WaitForLockWaiterAsync();
+        await RunAsync(holder, "COMMIT TRANSACTION");
+
+        Assert.Equal(MoveOutcome.AlreadyEnded, await move);
+        Assert.Equal((1L, 0L), (await db.CountAsync("active_tasks"), await db.CountAsync("finished_tasks")));
+        Assert.Equal(["queued"], await db.Admin.RowsAsync("SELECT status FROM mcptasks.active_tasks"));
+    }
+
     private static async Task RunAsync(System.Data.Common.DbConnection connection, string sql)
     {
         await using var command = connection.CreateCommand();

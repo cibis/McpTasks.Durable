@@ -59,13 +59,17 @@ blocks one of these calls blocks only the statement thread: the watchdog still t
 Broker mode is on when `IMcpTaskSignalBroker` (Hosting) resolves from DI with `GetService`; there is
 no other flag (HST-046). Without a broker nothing below applies and every thread behaves as before.
 
-- The broker coordinator replaces the instance loop (CTL-052…055). It subscribes to the signals for
-  its `instance_id`, runs `ITaskDialect.PollInstanceAsync` once per registration and after a broker
-  outage, and otherwise only the claim and, when a reader of `IAdmissionStatisticsSource` found them
+- The broker coordinator replaces the instance loop (CTL-052…055, CTL-071). It subscribes to the signals for
+  its `instance_id`, runs `ITaskDialect.PollInstanceAsync` once per registration, after a broker
+  outage and, only while the instance has a task of its own, at least every 30 s (CTL-071, catches a
+  lost cancel or answer signal), and otherwise only the claim and, when a reader of `IAdmissionStatisticsSource` found them
   stale, the statistics refresh (CTL-068; such a read ends its wait for a wake-up early). Signals: `Cancelled` and `Ended` →
   `ICancellationRegistry.Cancel(taskId)`; `Answered` → `ITaskExecutor.TryDeliverAnswer`, handed over
   again while the task waits for a running slot. It calls `ReceiveWorkAsync` (at most 5 s) only while
-  it may claim (CTL-023).
+  it may claim (CTL-023). A claim after a wake-up is held until 500 ms after the start of the previous
+  claim when that began less than 500 ms earlier, so one claim takes what is queued; a claim is followed
+  at once by another, on the same connection, only while it returned as many tasks as it asked for
+  (CTL-054).
 - Broker unreachable for 30 s: `IInstanceState.DatabaseLastReachable` reports no later than the start
   of the outage, so `/health/ready` fails (HST-021); nothing is claimed until a broker call succeeds.
 - From each registration until the coordinator's subscribe for it succeeded,
@@ -76,12 +80,15 @@ no other flag (HST-046). Without a broker nothing below applies and every thread
 - In broker mode the leader sends `Ended` through `ISignalPublisher` for
   each task operations 11 and 12 moved whose `ReapedTask.InstanceId` is set (CTL-057).
 - In broker mode the scheduled leader (CTL-059…066) replaces the 5 s cycle. It keeps timers (lease
-  checks, task deadlines, 30 s wake-up checks, clean-up, a 30-minute safety scan) and reads through
+  checks, task deadlines, a 10 s wake-up check (tools with a task queued 30 s or more, CTL-063), clean-up, a 30-minute safety scan) and reads through
   `IControlStatements.ReadLiveInstancesAsync`, `ReadUnfinishedTasksAsync`, `ReadUnfinishedTaskAsync`
   and `ReadEarliestDeleteAfterAsync` (STO-056…059); the writes are the reaper's and the cleaner's. It
   subscribes to the leader channel (`IMcpTaskSignalBroker.SubscribeLeaderAsync`) while it leads, and
   every instance sends `InstanceRegistered` through `ISignalPublisher.SendToLeaderAsync` after each
-  registration. Non-leaders call `ReadLiveInstancesAsync` once per registration and again only at
+  registration. The leader's handler of the leader channel is idempotent per signal (CTL-072): a
+  `TaskQueued` or `InstanceRegistered` delivered again (merged messages, redelivery) only sets the
+  same keyed timer again; it neither throws nor adds a timer. `SendToLeaderAsync` may complete a few
+  hundred ms late; no control-plane timer depends on it. Non-leaders call `ReadLiveInstancesAsync` once per registration and again only at
   the leader's lease end (+ 2 s); `IsLeaderAsync` is not used in broker mode.
 
 ## Polling mode: idle back-off

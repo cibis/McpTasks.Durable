@@ -97,19 +97,37 @@ public sealed class AbandonedTaskTests
         await harness.EndedAsync(run.Task.TaskId);
     }
 
+    /// <summary>
+    /// A task whose tool ran here and whose end could not be stored: its outcome move fails with an
+    /// error that is not retried, so it is left abandoned (EXE-037, EXE-040). Leaves the move hook as
+    /// it was; returns the task and the number of moves made so far.
+    /// </summary>
+    private static async Task<(Guid TaskId, int Made)> LeaveAbandonedAsync(ExecutionHarness harness)
+    {
+        var before = harness.Provider.OnMove;
+        harness.Provider.OnMove = static (_, _) => Task.FromException<MoveOutcome>(new NotSupportedException());
+        var run = await harness.StartRunningAsync();
+        run.Return("done"u8.ToArray());
+        await harness.EndedAsync(run.Task.TaskId);
+        Assert.Empty(harness.Metrics.Terminals);
+        harness.Provider.OnMove = before;
+        return (run.Task.TaskId, harness.Moves.Count);
+    }
+
     [Fact]
     [Trait("Req", "EXE-039")]
+    [Trait("Req", "EXE-040")]
     [Trait("Req", "EXE-035")]
-    public async Task FailAbandoned_UnknownTask_MovesItAsTheOwnerCountsItAndRunsTheCallback()
+    public async Task FailAbandoned_TaskWhoseToolRanHere_MovesItAsTheOwnerCountsItAndRunsTheCallback()
     {
         await using var harness = new ExecutionHarness();
-        var taskId = StorageIds.NewTaskId();
+        var (taskId, made) = await LeaveAbandonedAsync(harness);
 
         Assert.True(harness.Executor.TryFailAbandoned(taskId, harness.State.InstanceId));
         await harness.WaitForAsync(() => harness.Callback.Contexts.Count == 1, "the terminal callback");
         await harness.RunForAsync(TimeSpan.FromSeconds(10));
 
-        var move = Assert.Single(harness.Moves);
+        var move = Assert.Single(harness.Moves.Skip(made));
         Assert.Equal(taskId, move.TaskId);
         Assert.Equal(
             (TaskTerminalStatus.Failed, TaskTerminalReason.ToolError), (move.Status, move.Reason));
@@ -119,8 +137,8 @@ public sealed class AbandonedTaskTests
         Assert.Equal(
             [(TaskTerminalStatus.Failed, TaskTerminalReason.ToolError)], harness.Metrics.Terminals);
         Assert.Equal(taskId, Assert.Single(harness.Callback.Contexts).TaskId);
-        Assert.Empty(harness.Invoker.Runs);
         Assert.Equal(0, harness.Slots.RunningCount);
+        Assert.Empty(harness.Statements.Requeues);
     }
 
     [Fact]
@@ -128,10 +146,10 @@ public sealed class AbandonedTaskTests
     public async Task FailAbandoned_DatabaseDoesNotAnswer_ReturnsAtOnceAndRefusesWhilePending()
     {
         await using var harness = new ExecutionHarness();
+        var (taskId, made) = await LeaveAbandonedAsync(harness);
         var gate = harness.NewGate();
         // Blocks the thread that opens the connection.
         harness.Provider.OnOpenConnection = _ => gate.Wait();
-        var taskId = StorageIds.NewTaskId();
         var instance = harness.State.InstanceId;
 
         var first = await Task.Run(
@@ -141,9 +159,9 @@ public sealed class AbandonedTaskTests
 
         Assert.Equal((true, false), (first, second));
         gate.Release();
-        await harness.WaitForAsync(() => harness.Moves.Count == 1, "the move");
+        await harness.WaitForAsync(() => harness.Moves.Count == made + 1, "the move");
         await harness.RunForAsync(TimeSpan.FromSeconds(5));
-        Assert.Single(harness.Moves);
+        Assert.Equal(made + 1, harness.Moves.Count);
     }
 
     [Fact]
@@ -152,21 +170,22 @@ public sealed class AbandonedTaskTests
     public async Task FailAbandoned_DatabaseUnavailable_RetriesTheMoveAndRefusesMeanwhile()
     {
         await using var harness = new ExecutionHarness();
+        var (taskId, made) = await LeaveAbandonedAsync(harness);
         var attempts = 0;
         harness.Provider.OnMove = (_, _) => Interlocked.Increment(ref attempts) <= 3
             ? Task.FromException<MoveOutcome>(new FakeDbException())
             : Task.FromResult(MoveOutcome.Moved);
-        var taskId = StorageIds.NewTaskId();
 
         Assert.True(harness.Executor.TryFailAbandoned(taskId, harness.State.InstanceId));
-        await harness.WaitForAsync(() => harness.Moves.Count == 1, "the first attempt");
+        await harness.WaitForAsync(() => harness.Moves.Count == made + 1, "the first attempt");
         Assert.False(harness.Executor.TryFailAbandoned(taskId, harness.State.InstanceId));
-        await harness.RunUntilAsync(() => harness.Moves.Count == 4, TimeSpan.FromSeconds(20), "the fourth attempt");
+        await harness.RunUntilAsync(
+            () => harness.Moves.Count == made + 4, TimeSpan.FromSeconds(20), "the fourth attempt");
         await harness.WaitForAsync(() => harness.Callback.Contexts.Count == 1, "the terminal callback");
         await harness.RunForAsync(TimeSpan.FromSeconds(10));
 
-        Assert.Equal(4, harness.Moves.Count);
-        Assert.All(harness.Moves, move =>
+        Assert.Equal(made + 4, harness.Moves.Count);
+        Assert.All(harness.Moves.Skip(made), move =>
         {
             Assert.Equal(
                 (taskId, TaskTerminalStatus.Failed, TaskTerminalReason.ToolError),
@@ -183,21 +202,21 @@ public sealed class AbandonedTaskTests
     public async Task FailAbandoned_MoveNoLongerRetried_ALaterRequestStartsItAgain(bool timeLimit)
     {
         await using var harness = new ExecutionHarness();
+        var (taskId, before) = await LeaveAbandonedAsync(harness);
         var down = true;
         harness.Provider.OnMove = (_, _) => Volatile.Read(ref down)
             ? Task.FromException<MoveOutcome>(timeLimit ? new FakeDbException() : new NotSupportedException())
             : Task.FromResult(MoveOutcome.Moved);
-        var taskId = StorageIds.NewTaskId();
         var instance = harness.State.InstanceId;
         Assert.True(harness.Executor.TryFailAbandoned(taskId, instance));
-        await harness.WaitForAsync(() => harness.Moves.Count == 1, "the first attempt");
+        await harness.WaitForAsync(() => harness.Moves.Count == before + 1, "the first attempt");
         await harness.RunForAsync(TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(1));
         var made = harness.Moves.Count;
         await harness.RunForAsync(TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1));
         Assert.Equal(made, harness.Moves.Count);
         if (!timeLimit)
         {
-            Assert.Equal(1, made);
+            Assert.Equal(before + 1, made);
         }
 
         Assert.Empty(harness.Metrics.Terminals);
@@ -258,6 +277,7 @@ public sealed class AbandonedTaskTests
         await harness.RunForAsync(TimeSpan.FromSeconds(5));
 
         Assert.Empty(harness.Moves);
+        Assert.Empty(harness.Statements.Requeues);
     }
 
     [Fact]
@@ -266,9 +286,10 @@ public sealed class AbandonedTaskTests
     public async Task FailAbandoned_InstanceFencedWhileRetrying_MakesNoFurtherAttempt()
     {
         await using var harness = new ExecutionHarness();
+        var (taskId, made) = await LeaveAbandonedAsync(harness);
         harness.Provider.OnMove = static (_, _) => Task.FromException<MoveOutcome>(new FakeDbException());
-        Assert.True(harness.Executor.TryFailAbandoned(StorageIds.NewTaskId(), harness.State.InstanceId));
-        await harness.WaitForAsync(() => harness.Moves.Count == 1, "the first attempt");
+        Assert.True(harness.Executor.TryFailAbandoned(taskId, harness.State.InstanceId));
+        await harness.WaitForAsync(() => harness.Moves.Count == made + 1, "the first attempt");
         await harness.SettleAsync();
 
         harness.State.Fence();
@@ -276,6 +297,6 @@ public sealed class AbandonedTaskTests
         harness.Provider.OnMove = static (_, _) => Task.FromResult(MoveOutcome.Moved);
         await harness.RunForAsync(TimeSpan.FromSeconds(20));
 
-        Assert.Single(harness.Moves);
+        Assert.Equal(made + 1, harness.Moves.Count);
     }
 }

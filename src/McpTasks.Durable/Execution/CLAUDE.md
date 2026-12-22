@@ -2,7 +2,7 @@
 
 Runs claimed tools in-process: executor, the cancellation registry (the only place that stops local
 work), slot accounting, held waits and answer delivery, status-message coalescing, final-move retry,
-drain-deadline failing.
+drain-deadline failing, abandoned-task settling, terminal callbacks.
 
 ## Read for a task
 - Spec: `docs/specs/execution.md` (EXE-*).
@@ -12,7 +12,7 @@ drain-deadline failing.
 
 ## Contracts
 - **Owns:** `Contracts/` — `ITaskExecutor`, `ICancellationRegistry`, `ISlotAccounting`,
-  `ITaskToolInvoker`, `ToolOutcome`, `ITaskInput`.
+  `ITaskToolInvoker`, `ToolOutcome`, `ITaskInput`, `ITerminalNotifier`.
 - **Uses:** Storage `ITaskDialect` (move, delivery claim) and shared statements (status message,
   input request, answer); ControlPlane `IInstanceState` (self-fence deadline); Hosting terminal callback
   and enums; Telemetry names.
@@ -25,4 +25,4 @@ drain-deadline failing.
 
 ## Layout
 `Contracts/` · `Executor/` · `Registry/` · `Slots/` · `Waits/` input requests and delivery ·
-`Results/` status coalescing and final move.
+`Results/` status coalescing, final move, oversized-result replacement and terminal callbacks.

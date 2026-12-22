@@ -38,6 +38,10 @@ public sealed class OptionsTests
         ("WaitingPollInterval", TimeSpan.FromSeconds(5)),
         ("GetRateLimitPerSecond", 5),
         ("GetRateLimitBurst", 20),
+        ("WriteRateLimitPerSecond", 5),
+        ("WriteRateLimitBurst", 20),
+        ("MaxArgumentsBytes", 1024 * 1024),
+        ("MaxAnswerBytes", 256 * 1024),
         ("StatusMessageInterval", TimeSpan.FromSeconds(15)),
         ("MaxInputWait", TimeSpan.FromMinutes(60)),
         ("ControlStatementTimeout", TimeSpan.FromSeconds(2)),
@@ -84,6 +88,10 @@ public sealed class OptionsTests
         ("WaitingPollInterval", "00:00:07", TimeSpan.FromSeconds(7)),
         ("GetRateLimitPerSecond", "6", 6),
         ("GetRateLimitBurst", "21", 21),
+        ("WriteRateLimitPerSecond", "7", 7),
+        ("WriteRateLimitBurst", "22", 22),
+        ("MaxArgumentsBytes", "4096", 4096),
+        ("MaxAnswerBytes", "2048", 2048),
         ("StatusMessageInterval", "00:00:16", TimeSpan.FromSeconds(16)),
         ("MaxInputWait", "00:30:00", TimeSpan.FromMinutes(30)),
         ("ControlStatementTimeout", "00:00:03", TimeSpan.FromSeconds(3)),
@@ -110,6 +118,8 @@ public sealed class OptionsTests
     [Fact]
     [Trait("Req", "HST-010")]
     [Trait("Req", "HST-016")]
+    [Trait("Req", "HST-051")]
+    [Trait("Req", "HST-052")]
     public async Task Options_NothingSet_HaveTheDocumentedDefaults()
     {
         await using var harness = new HostingHarness(setup => setup.QuickStop = false);
@@ -125,6 +135,8 @@ public sealed class OptionsTests
     [Fact]
     [Trait("Req", "HST-010")]
     [Trait("Req", "HST-016")]
+    [Trait("Req", "HST-051")]
+    [Trait("Req", "HST-052")]
     public async Task Options_TasksSection_BindsEveryOption()
     {
         await using var harness = new HostingHarness(setup =>
@@ -198,6 +210,63 @@ public sealed class OptionsTests
         {
             await Assert.ThrowsAsync<OptionsValidationException>(harness.StartAsync);
             Assert.Equal(0, harness.Log.Count(Calls.Register));
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "HST-051")]
+    [InlineData("WriteRateLimitPerSecond", 0, false)]
+    [InlineData("WriteRateLimitPerSecond", -1, false)]
+    [InlineData("WriteRateLimitPerSecond", 1, true)]
+    [InlineData("WriteRateLimitBurst", 0, false)]
+    [InlineData("WriteRateLimitBurst", -1, false)]
+    [InlineData("WriteRateLimitBurst", 1, true)]
+    [InlineData("MaxArgumentsBytes", 1023, false)]
+    [InlineData("MaxArgumentsBytes", 1024, true)]
+    [InlineData("MaxArgumentsBytes", 16 * 1024 * 1024, true)]
+    [InlineData("MaxArgumentsBytes", 16 * 1024 * 1024 + 1, false)]
+    [InlineData("MaxAnswerBytes", 1023, false)]
+    [InlineData("MaxAnswerBytes", 1024, true)]
+    [InlineData("MaxAnswerBytes", 16 * 1024 * 1024, true)]
+    [InlineData("MaxAnswerBytes", 16 * 1024 * 1024 + 1, false)]
+    [InlineData("MaxArgumentsBytes", 0, false)]
+    [InlineData("MaxAnswerBytes", 0, false)]
+    public async Task Startup_WriteRateAndSizeOptions_AreRangeChecked(string name, int value, bool valid)
+    {
+        await using var harness = new HostingHarness(setup => setup.Options = o =>
+            typeof(DurableTasksOptions).GetProperty(name)!.SetValue(o, value));
+
+        if (valid)
+        {
+            await harness.StartAsync();
+        }
+        else
+        {
+            var exception = await Assert.ThrowsAsync<OptionsValidationException>(harness.StartAsync);
+            Assert.Contains(name, exception.Message, StringComparison.Ordinal);
+            Assert.Equal(0, harness.Log.Count(Calls.Register));
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "HST-052")]
+    [InlineData("MaxArgumentsBytes", 1023, false)]
+    [InlineData("MaxArgumentsBytes", 1024, true)]
+    [InlineData("MaxAnswerBytes", 16 * 1024 * 1024 + 1, false)]
+    [InlineData("MaxAnswerBytes", 16 * 1024 * 1024, true)]
+    public async Task Startup_SizeOptionsFromConfiguration_AreRangeChecked(string name, int value, bool valid)
+    {
+        await using var harness = new HostingHarness(setup =>
+            setup.Configuration[$"Tasks:{name}"] = value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        if (valid)
+        {
+            await harness.StartAsync();
+        }
+        else
+        {
+            var exception = await Assert.ThrowsAsync<OptionsValidationException>(harness.StartAsync);
+            Assert.Contains(name, exception.Message, StringComparison.Ordinal);
         }
     }
 

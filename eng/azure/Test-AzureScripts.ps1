@@ -360,7 +360,7 @@ Write-Host '== runner egress addresses (CLD-065)'
 . (Join-Path $PSScriptRoot 'Open-RunnerFirewall.ps1')
 $refuse = { param($ip) [pscustomobject]@{ Ok = $false; Message = "Cannot open server 'sql-x' requested by the login. Client with IP address '$ip' is not allowed to access the server." } }
 $okRes = [pscustomobject]@{ Ok = $true; Message = '' }
-Assert-True ((Get-RefusedAddress "Client with IP address '13.86.110.152' is not allowed to access the server.") -eq '13.86.110.152') 'refusal text: the address is parsed'
+Assert-True ((Get-RefusedAddress "Client with IP address '198.51.100.77' is not allowed to access the server.") -eq '198.51.100.77') 'refusal text: the address is parsed'
 Assert-True ($null -eq (Get-RefusedAddress "Client with IP address '999.1.1.1' is not allowed") -and $null -eq (Get-RefusedAddress "Client with IP address '0.0.0.0' is not allowed") -and $null -eq (Get-RefusedAddress 'Login failed for user x') -and $null -eq (Get-RefusedAddress "Client with IP address '2001:db8::1' is not allowed")) 'refusal text: invalid, 0.0.0.0, IPv6 and other errors give no address'
 Assert-True ((Get-RunnerRuleName 'g3' 2) -ceq 'runner-g3-2') 'extra rule name is runner-<phase>-<n>'
 $script:made = New-Object System.Collections.Generic.List[string]
@@ -884,6 +884,19 @@ $appNsSecrets = '{"databases":[{"connectionString":"db1-cs"}],"serviceBus":{"nam
 Assert-True ((Get-TierTestEnv -Tier broker -Secrets $appNsSecrets).Tests['MCPTASKS_SERVICEBUS_NAMESPACE'] -ceq 'tests.example.invalid') 'the tests never get the namespace of the running server (appNamespace)'
 $tbEnv = Get-TierTestEnv -Tier broker -Secrets $fakeSecrets
 Assert-True ($tbEnv.Tests['MCPTASKS_SERVICEBUS_NAMESPACE'] -ceq 'sb.example.invalid' -and $tbEnv.Tests['MCPTASKS_SQLSERVER_CONNECTION'] -ceq 'db1-cs' -and $tbEnv.System['MCPTASKS_SQLSERVER_CONNECTION'] -ceq 'app-cs' -and $tbEnv.System['MCPTASKS_SYSTEM_TARGET'] -ceq 'azure' -and $tbEnv.System['MCPTASKS_AZURE_APP_NAME'] -ceq 'ca-sample') 'broker tier variables: namespace and db1 for the tests, the CLD-025 set with the app database for the system step'
+$lsFile = Join-Path ([IO.Path]::GetTempPath()) ("mcptasks-loadsecrets-$([guid]::NewGuid().ToString('N')).json")
+try {
+    $lsDoc = [ordered]@{ environment = 'x'; server = 'sql-x.example.invalid'; databases = @([ordered]@{ name = 'db1'; connectionString = 'db1-cs' })
+        serviceBus = [ordered]@{ namespace = 'tests.example.invalid'; appNamespace = '' }; appDatabase = [ordered]@{ name = 'app'; connectionString = 'app-cs' } }
+    [void](Save-EnvSecrets -Path $lsFile -Document $lsDoc)
+    $lsMsg = ''; try { [void](Read-LoadSecrets -Path $lsFile) } catch { $lsMsg = $_.Exception.Message }
+    Assert-True ($lsMsg -match 'serviceBus\.appNamespace' -and $lsMsg -match 'baseUrl' -and $lsMsg -notmatch 'app-cs' -and $lsMsg -match 'Top-level keys present: environment, server, databases, serviceBus, appDatabase') 'load measurement: a missing value is named with the top-level keys, no values'
+    $lsDoc['serviceBus']['appNamespace'] = 'app.example.invalid'; $lsDoc['baseUrl'] = 'https://x.example.invalid'
+    [void](Save-EnvSecrets -Path $lsFile -Document $lsDoc)
+    $lsR = Read-LoadSecrets -Path $lsFile
+    Assert-True ($lsR.BaseUrl -ceq 'https://x.example.invalid' -and $lsR.AppNs -ceq 'app.example.invalid' -and $lsR.Conn -ceq 'app-cs' -and $lsR.SqlName -ceq 'sql-x') 'load measurement: the file written by Save-EnvSecrets is read back'
+}
+finally { Remove-Item -LiteralPath $lsFile -Force -ErrorAction SilentlyContinue }
 Assert-Throws { Get-TierTestEnv -Tier broker -Secrets ('{"databases":[]}' | ConvertFrom-Json) } 'no Service Bus namespace' 'a secrets file without the namespace fails clearly'
 Assert-True ((@(Get-TierTestEnvNames -Tier broker -SystemTests) -join ',') -match 'MCPTASKS_AZURE_BASE_URL' -and @(Get-TierTestEnvNames -Tier broker).Count -eq 2) 'the dry run names the variables without reading a file'
 $tierScript = Join-Path $PSScriptRoot 'Invoke-AzureTier.ps1'
@@ -988,6 +1001,189 @@ Assert-True ($parityText -match '(?s)finally \{.*?Stop-Process.*?Restore-EnvVars
 $setupText4 = Read-Text 'deploy/azure/SETUP.md'
 Assert-True ($setupText4 -match '(?m)^## 24\. Parity run' -and $setupText4.Contains('2.6382') -and $setupText4.Contains('2.7192') -and $setupText4 -match 'MCPTASKS_SERVICEBUS_QUEUE_PAIRS' -and $setupText4 -match 'Invoke-AzureParity\.ps1' -and $setupText4 -match '\| 12 \|.*\| 24 \|') 'SETUP.md section 24 quotes the parity costs and variables; the checklist names it (CLD-075)'
 
+Write-Host '== monitoring module (CLD-077 to CLD-080)'
+$monB = Read-Text 'deploy/azure/modules/monitoring.bicep'
+$mainM = Read-Text 'deploy/azure/main.bicep'
+$caM = Read-Text 'deploy/azure/modules/container-apps.bicep'
+$wsB = Read-Text 'deploy/azure/modules/log-workspace.bicep'
+Assert-True ($mainM -match '(?m)^param deployMonitoring bool = false' -and $mainM -match '(?m)^param alertEmails array = \[\]' -and $mainM -match '(?m)^param alertRulesEnabled bool = true' -and $mainM -match "(?m)^var monitoringOn = deployHosting && deployMonitoring" -and $mainM -match "module monitoring 'modules/monitoring\.bicep' = if \(monitoringOn\)") 'main.bicep: monitoring is opt-in (default off, needs the hosting), alertEmails empty by default (CLD-077, CLD-078)'
+Assert-True ($monB -match '(?m)^param alertEmails array = \[\]' -and $monB -match '(?m)^param alertRulesEnabled bool = true' -and $monB -match 'enabled: alertRulesEnabled' -and $monB -match "emailReceivers: \[for \(address, i\) in alertEmails" -and $monB -notmatch "emailAddress: '") 'monitoring.bicep: receivers only from the parameter, empty by default, no literal address, rules disabled by parameter (CLD-078)'
+Assert-True ($monB -match "kind: 'web'" -and $monB -match "IngestionMode: 'LogAnalytics'" -and $monB -match 'WorkspaceResourceId: workspaceId' -and $monB -match '(?s)@secure\(\)\s*output connectionString string = appInsights\.properties\.ConnectionString' -and $mainM -notmatch '(?m)^output \w*[cC]onnectionString' -and $mainM -match 'appInsightsConnectionString: monitoring\.\?outputs\.connectionString \?\? ''''') 'monitoring.bicep: workspace-based Application Insights, the connection string a secure output wired to the app, never an output of main.bicep (CLD-077)'
+Assert-True ($caM -match "(?m)^param appInsightsConnectionString string = ''" -and $caM -match "(?s)name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'\s*secretRef: 'appinsights-connection'" -and $caM -match 'workspace .Microsoft\.OperationalInsights/workspaces@[0-9-]+. existing' -and $wsB -match 'retentionInDays: 30') 'container-apps.bicep: the connection string is a Container Apps secret referenced by APPLICATIONINSIGHTS_CONNECTION_STRING; the workspace (retention 30 days) is its own module (CLD-004, CLD-077)'
+$ruleIds = @([regex]::Matches($monB, "(?m)^    id: '([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value })
+$ruleBlocks = @([regex]::Matches($monB, "(?ms)^  \{\r?\n    id: '[a-z-]+'.*?^  \}") | ForEach-Object { $_.Value })
+Assert-True ($ruleIds.Count -eq 9 -and $ruleBlocks.Count -eq 9 -and @($ruleIds | Sort-Object -Unique).Count -eq 9 -and (@($ruleIds | Where-Object { $_ -cnotmatch '^[a-z]+(-[a-z]+)*$' }).Count -eq 0)) 'monitoring.bicep: nine rules with unique lower-case ids (resource name mcptasks-<id>)'
+$badRules = @($ruleBlocks | Where-Object { $_ -notmatch 'severity: [0-4]\r?\n' -or $_ -notmatch 'description: .*What to do:.*\$\{guide\}' -or $_ -notmatch "query: 'AppMetrics \| where Name == ""mcptasks\.[a-z_.]+""" -or $_ -notmatch "frequency: 'PT\d+M'" -or $_ -notmatch "window: 'PT\d+[MH]'" })
+Assert-True ($badRules.Count -eq 0 -and $monB -match "var guide = 'docs/guides/monitoring\.md" -and (Test-Path (Join-Path $repo 'docs/guides/monitoring.md'))) 'every alert rule has a severity, a description that says what to do and names docs/guides/monitoring.md, a query on AppMetrics and its frequency and window (CLD-079)'
+Assert-True ($monB -notmatch "query: '[^\r\n]*\b(latest|step|by|on|in|has|contains|matches|and|or|let|set|range|top|take|limit|sort|project|extend|join|union|find|search|parse|order|count|distinct|as|to|from|true|false|null|not)\s=\s") 'no alert query names a computed column with a KQL keyword (Query could not be parsed at deployment)'
+Assert-True ($monB -match "name: 'mcptasks-\$\{rule\.id\}'" -and $monB -match 'severity: rule\.severity' -and $monB -match 'scopes: \[\s*workspaceId\s*\]' -and $monB -match 'actionGroups: \[\s*actionGroup\.id\s*\]') 'monitoring.bicep: the rule names, severity, workspace scope and action group are set from the list (CLD-079)'
+foreach ($metric in 'fence.events', 'tasks.terminal', 'heartbeat.duration', 'heartbeat.lateness', 'calls.rejected', 'queue.oldest_age', 'db.cleanup_debt', 'db.oldest_xact_age', 'cleaner.backlog') {
+    Assert-True ($monB.Contains("mcptasks.$metric")) "monitoring.bicep: an alert on mcptasks.$metric (docs/architecture/12-observability.md 12.1)"
+}
+Assert-True ((Read-Text 'eng/azure/Invoke-AzureUp.ps1') -match '(?m)^\s*\[switch\]\$DeployMonitoring,' -and (Read-Text 'eng/azure/Invoke-AzureUp.ps1') -match 'alertEmails\s+= @\{ value = @\(\$AlertEmails' -and (Read-Text 'eng/azure/Start-AzureEnv.ps1') -match '(?m)^\s*\[string\[\]\]\$AlertEmails = @\(\),' -and (Read-Text 'eng/azure/Start-AzureEnv.ps1') -match '(?s)\$WithMonitoring -and \$profileName -ne .hosting.\) \{\s*throw') 'Invoke-AzureUp and Start-AzureEnv: opt-in switches, no default receiver, monitoring refused for the database profile'
+$pdM = Get-ParityDefinition -Tier sqlserver
+Assert-True ($pdM.Monitoring -eq $true -and (Get-ParityDefinition -Tier broker).Monitoring -eq $true -and (Read-Text 'eng/azure/Invoke-AzureParity.ps1') -match 'WithMonitoring = \$def\.Monitoring') 'the parity tier turns monitoring on, the other tiers and profiles keep it off (CLD-080)'
+Assert-True (@(Get-EnvRequiredProviders hosting -Monitoring) -contains 'Microsoft.Insights' -and @(Get-EnvRequiredProviders hosting) -notcontains 'Microsoft.Insights') 'providers: Microsoft.Insights only with monitoring'
+function global:az { throw 'az must not be called in a dry run' }
+$dryUp = (& (Join-Path $PSScriptRoot 'Invoke-AzureUp.ps1') -RunId dev-mon -Location westeurope -Owner me -DeployHosting -DeployMonitoring -Image x -AllowedIpRanges 1.2.3.4 -Database app -DryRun *>&1 | Out-String -Width 400)
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+Assert-True ($dryUp -match 'monitoring \(CLD-077\).*0 e-mail receiver' -and $dryUp -notmatch 'must not be called') 'the dry run of Up with monitoring names it and has no receiver by default'
+$priceMon = $prices.monitoring
+Assert-True ($priceMon.alertRulePerMonth -eq 1.5 -and $priceMon.ruleCount -eq $ruleIds.Count -and $priceMon.logIngestionPerGb -eq 2.3) 'prices.json: the monitoring entries match the number of rules (CLD-080)'
+$setupMon = Read-Text 'deploy/azure/SETUP.md'
+Assert-True ($setupMon -match '(?m)^## 25\. Monitoring' -and $setupMon.Contains('13.50') -and $setupMon -match 'alertEmails' -and $setupMon.Contains('docs/guides/monitoring.md')) 'SETUP.md section 25 describes the monitoring module, its cost and the receivers (CLD-080)'
+
+Write-Host '== load measurement: cells, caps, teardown (CLD-081 to CLD-083)'
+. (Join-Path $PSScriptRoot 'LoadMeasureCommon.ps1')
+$allCells = ConvertTo-LoadCells -List 'all'
+Assert-True ($allCells.Count -eq 8 -and $allCells[0].Name -ceq 'polling:idle' -and $allCells[7].Name -ceq 'broker:50' -and $allCells[3].TasksPerSecond -eq 50 -and $allCells[0].Idle -and $allCells[1].Seconds -eq 180) 'cell list: all = polling and broker x idle, 2, 10, 50, polling first, 180 s'
+$twoCells = ConvertTo-LoadCells -List ' broker:50 , polling:idle ' -Seconds 60 -IdleSeconds 30
+Assert-True ($twoCells.Count -eq 2 -and $twoCells[0].Mode -ceq 'broker' -and $twoCells[0].Seconds -eq 60 -and $twoCells[1].Seconds -eq 30) 'cell list: order kept, spaces trimmed, seconds per kind'
+foreach ($bad in 'polling:5', 'x:idle', 'polling', 'polling:idle,polling:idle', '', ',', 'Polling:idle') {
+    Assert-Throws { ConvertTo-LoadCells -List $bad } 'Invalid cell|listed twice|empty' "cell list refuses '$bad'"
+}
+$c100 = @(ConvertTo-LoadCells -List 'broker:100')
+Assert-True ($c100.Count -eq 1 -and $c100[0].TasksPerSecond -eq 100 -and $c100[0].Seconds -eq 180) 'cell list: broker:100 is accepted, 180 s'
+$rmJson = '{"value":[{"timeseries":[{"metadatavalues":[{"name":{"value":"podname"},"value":"ca-sample--r1-aaa"}],"data":[{"maximum":120000000.0},{"maximum":250000000.0},{"timeStamp":"x"}]},{"metadatavalues":[{"name":{"value":"podname"},"value":"ca-sample--r1-bbb"}],"data":[{"maximum":1073741824.0}]}]}]}' | ConvertFrom-Json
+$rmCpu = @(ConvertTo-ReplicaMetric -Json $rmJson -Metric 'UsageNanoCores'); $rmMem = @(ConvertTo-ReplicaMetric -Json $rmJson -Metric 'WorkingSetBytes')
+Assert-True ($rmCpu.Count -eq 2 -and $rmCpu[0].Name -ceq 'ca-sample--r1-aaa' -and $rmCpu[0].Value -eq 0.25 -and $rmMem[1].Value -eq 1024) 'replica metrics: replica name read, nanocores to cores, bytes to MiB'
+$cap0 = Get-Date '2026-01-01T10:00:00Z'
+Assert-True (-not (Test-LoadCaps -StartedUtc $cap0 -NowUtc $cap0.AddMinutes(30) -MaxMinutes 120 -MaxUsd 3 -Prices $prices -NextSeconds 600).Stop) 'caps: within both caps'
+$tc = Test-LoadCaps -StartedUtc $cap0 -NowUtc $cap0.AddMinutes(115) -MaxMinutes 120 -MaxUsd 30 -Prices $prices -NextSeconds 600
+Assert-True ($tc.Stop -and $tc.Reason -match 'time cap') 'caps: the time cap stops a cell that does not fit'
+$sc = Test-LoadCaps -StartedUtc $cap0 -NowUtc $cap0.AddMinutes(100) -MaxMinutes 600 -MaxUsd 1.0 -Prices $prices -NextSeconds 600
+Assert-True ($sc.Stop -and $sc.Reason -match 'spend cap') 'caps: the spend cap stops a cell that would push the estimate over it'
+$lc = Get-LoadMeasureCost -Prices $prices -Replicas 4 -Hours 2
+Assert-True ($lc.PeriodUsd -gt 0.5 -and $lc.PeriodUsd -lt 3.0 -and $lc.PerHourUsd -gt (Get-LoadMeasureCost -Prices $prices -Replicas 2 -Hours 2).PerHourUsd) 'cost: 4 replicas cost more per hour than 2; two hours stay under the default spend cap'
+Assert-True ((Get-LoadCellCost -PerHourUsd 3.6 -Seconds 180) -eq 0.18) 'cost: a cell is its share of the hourly rate'
+Assert-True ((Test-DbSaturated -Samples @(10, 96, 97, 99)) -and -not (Test-DbSaturated -Samples @(99, 99, 50)) -and -not (Test-DbSaturated -Samples @(99, 99))) 'database saturation: three samples in a row at 95 % or more'
+Assert-True ((Get-StatementType "  `r`nselect 1") -ceq 'SELECT' -and (Get-StatementType 'INSERT INTO t') -ceq 'INSERT' -and (Get-StatementType 'with x as (select 1) select * from x') -ceq 'SELECT' -and (Get-StatementType 'DBCC x') -ceq 'OTHER') 'statement types'
+$sd = Get-StatementDelta -Before @([pscustomobject]@{ key = 'a'; executions = 10; cpuUs = 100; text = 'select' }) -After @([pscustomobject]@{ key = 'a'; executions = 15; cpuUs = 300; text = 'select' }, [pscustomobject]@{ key = 'b'; executions = 3; cpuUs = 30; text = 'update t' }, [pscustomobject]@{ key = 'c'; executions = 7; cpuUs = 5; text = 'delete' })
+Assert-True ($sd.Total -eq 15 -and $sd.ByType['SELECT'] -eq 5 -and $sd.ByType['UPDATE'] -eq 3 -and $sd.ByType['DELETE'] -eq 7 -and $sd.CpuUs -eq 235) 'statement delta: counts the difference per type, new statements fully'
+$ms = Get-MetricSummary ('{"value":[{"timeseries":[{"data":[{"average":1,"maximum":4,"total":10},{"average":3,"maximum":2,"total":5},{"timeStamp":"x"}]}]}]}' | ConvertFrom-Json)
+Assert-True ($ms.Points -eq 3 -and $ms.Average -eq 2 -and $ms.Maximum -eq 4 -and $ms.Total -eq 15 -and $null -eq (Get-MetricSummary $null).Average) 'metric summary: average, maximum and total over the points'
+# the ledger entry: written first, closed afterwards
+$ledgerFx = Join-Path ([IO.Path]::GetTempPath()) ("ledger-" + [guid]::NewGuid().ToString('N') + '.json')
+Add-LoadLedgerEntry -Path $ledgerFx -Name 'fx' -HourlyRateUsd 0.55 -StartUtc ([DateTime]::UtcNow)
+Assert-True ((Get-Content -Raw $ledgerFx | ConvertFrom-Json).entries[0].endUtc -eq $null) 'ledger: an open entry (no end) is written'
+Close-LoadLedgerEntry -Path $ledgerFx -Name 'fx' -EndUtc ([DateTime]::UtcNow)
+Assert-True ((@((Get-Content -Raw $ledgerFx | ConvertFrom-Json).entries)[0].endUtc) -and @((Get-Content -Raw $ledgerFx | ConvertFrom-Json).entries).Count -eq 1) 'ledger: closing sets the end of the same entry'
+Remove-Item $ledgerFx -ErrorAction SilentlyContinue
+# the run with fake steps: whatever happens, Stop runs; the ledger is opened before Start
+function New-FakeLoadSteps([System.Collections.ArrayList]$Log, [scriptblock]$OnCell = { param($c) }, [scriptblock]$OnStart = { }, [scriptblock]$OnLedger = { param($p) }) {
+    $clock = @{ T = [DateTime]'2026-01-01T10:00:00Z' }
+    return @{
+        Now = { $clock.T }.GetNewClosure()
+        Ledger = { param($Phase) $null = $Log.Add("ledger-$Phase"); & $OnLedger $Phase }.GetNewClosure()
+        Start = { $null = $Log.Add('start'); & $OnStart }.GetNewClosure()
+        SetMode = { param($Mode) $null = $Log.Add("mode-$Mode") }.GetNewClosure()
+        RunCell = { param($Cell) $null = $Log.Add("cell-$($Cell.Name)"); $clock.T = $clock.T.AddMinutes(10); & $OnCell $Cell
+            [pscustomobject]@{ Cell = $Cell.Name; Aborted = $false; AbortReason = '' } }.GetNewClosure()
+        Collect = { param($Results) $null = $Log.Add("collect-$(@($Results).Count)") }.GetNewClosure()
+        Stop = { $null = $Log.Add('stop'); return 0 }.GetNewClosure()
+    }
+}
+$fxCells = ConvertTo-LoadCells -List 'polling:idle,polling:2,broker:2'
+$log1 = New-Object System.Collections.ArrayList
+$run1 = Invoke-LoadMeasureRun -Cells $fxCells -Steps (New-FakeLoadSteps $log1) -MaxMinutes 600 -MaxUsd 50 -Prices $prices
+Assert-True (($log1 -join ',') -ceq 'ledger-open,start,mode-polling,cell-polling:idle,cell-polling:2,mode-broker,cell-broker:2,collect-3,stop,ledger-close' -and -not $run1.Failed -and $run1.TeardownExit -eq 0) 'run: ledger first, then start, one mode switch per mode, collect, always stop, ledger closed'
+$log2 = New-Object System.Collections.ArrayList
+$run2 = Invoke-LoadMeasureRun -Cells $fxCells -Steps (New-FakeLoadSteps $log2 -OnCell { param($c) if ($c.Name -ceq 'polling:2') { throw 'boom in a cell' } }) -MaxMinutes 600 -MaxUsd 50 -Prices $prices 6>$null
+Assert-True ($run2.Failed -and $run2.Reason -match 'boom' -and ($log2 -join ',') -ceq 'ledger-open,start,mode-polling,cell-polling:idle,cell-polling:2,stop,ledger-close') 'run: an error in a cell still tears the environment down and closes the ledger'
+$log3 = New-Object System.Collections.ArrayList
+$run3 = Invoke-LoadMeasureRun -Cells $fxCells -Steps (New-FakeLoadSteps $log3 -OnStart { throw 'start failed half way' }) -MaxMinutes 600 -MaxUsd 50 -Prices $prices 6>$null
+Assert-True ($run3.Failed -and ($log3 -join ',') -ceq 'ledger-open,start,stop,ledger-close') 'run: a Start that fails half way is torn down too (it may have created resources)'
+$log4 = New-Object System.Collections.ArrayList
+$threw = $false
+try { Invoke-LoadMeasureRun -Cells $fxCells -Steps (New-FakeLoadSteps $log4 -OnLedger { param($p) if ($p -eq 'open') { throw 'ledger not writable' } }) -MaxMinutes 600 -MaxUsd 50 -Prices $prices } catch { $threw = $true }
+Assert-True ($threw -and ($log4 -join ',') -ceq 'ledger-open') 'run: no ledger entry, no environment (the run is refused before Start)'
+$log5 = New-Object System.Collections.ArrayList
+$run5 = Invoke-LoadMeasureRun -Cells $fxCells -Steps (New-FakeLoadSteps $log5) -MaxMinutes 22 -MaxUsd 50 -Prices $prices -ReserveSeconds 0
+Assert-True ($run5.Skipped.Count -ge 1 -and $run5.Reason -match 'time cap' -and ($log5 -join ',') -match 'collect' -and ($log5 -join ',') -match 'stop,ledger-close$') 'run: a cap that is reached skips the remaining cells, collects what ran and tears down'
+$log6 = New-Object System.Collections.ArrayList
+$steps6 = New-FakeLoadSteps $log6
+$steps6.RunCell = { param($Cell) $null = $log6.Add("cell-$($Cell.Name)"); [pscustomobject]@{ Cell = $Cell.Name; Aborted = ($Cell.Name -ceq 'polling:2'); AbortReason = 'more than 20 % of the tasks were in error' } }.GetNewClosure()
+$run6 = Invoke-LoadMeasureRun -Cells $fxCells -Steps $steps6 -MaxMinutes 600 -MaxUsd 50 -Prices $prices
+Assert-True ($run6.Skipped -contains 'broker:2' -and $run6.Reason -match 'polling:2 stopped' -and ($log6 -join ',') -match 'stop,ledger-close$') 'run: a stopped cell (errors or saturation) ends the measurement and is reported'
+$md = Format-LoadResults -Meta ([pscustomobject]@{ Name = 'x'; Location = 'l'; Started = 's'; Commit = 'c'; Replicas = 4; Sku = 'S2'; Seconds = 180; EstimateUsd = 1.3; PerHourUsd = 0.55; TeardownExit = 0; Reason = '' }) -Results @([pscustomobject]@{ Cell = 'polling:idle'; Summary = $null; Aborted = $false; PerReplica = @(); StatementTypes = $null }) -Skipped @('broker:50')
+Assert-True ($md -match '## Cells' -and $md -match 'polling:idle' -and $md -match 'broker:50 \| not run' -and $md -notmatch 'docs/tmp') 'results document: setup, cells, skipped cells'
+# the script itself
+$lmScript = Join-Path $PSScriptRoot 'Invoke-AzureLoadMeasure.ps1'
+$errs = $null; $toks = $null
+foreach ($sf in $lmScript, (Join-Path $PSScriptRoot 'LoadMeasureCommon.ps1')) { [void][Management.Automation.Language.Parser]::ParseFile($sf, [ref]$toks, [ref]$errs); Assert-True (@($errs).Count -eq 0) "$(Split-Path $sf -Leaf) parses" }
+$lmLedger = Join-Path ([IO.Path]::GetTempPath()) ("ledger-" + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+function global:az { throw 'az must not be called' }
+Assert-Throws { & $lmScript -Location westeurope -LedgerPath $lmLedger } 'without -Yes' 'the runner refuses to start without -Yes'
+Assert-Throws { & $lmScript -Location westeurope -Cells 'polling:7' -DryRun } 'Invalid cell' 'the runner refuses an invalid cell list'
+Assert-Throws { & $lmScript -Location westeurope -MaxUsd 0.6 -DryRun } 'above the spend cap' 'the runner refuses when the estimate for the time cap is above the spend cap'
+Assert-Throws { & $lmScript -Location westeurope -MaxMinutes 30 -DryRun } 'above the time cap|time cap of' 'the runner refuses when the cells do not fit the time cap'
+Assert-Throws { & $lmScript -Location westeurope -Replicas 0 -DryRun } 'Replicas' 'the runner validates -Replicas'
+Assert-Throws { & $lmScript -Location westeurope -Seconds 5 -DryRun } 'Seconds' 'the runner validates -Seconds'
+Assert-True (-not (Test-Path -LiteralPath $lmLedger)) 'a refused run writes no ledger entry and creates nothing'
+function global:az { throw 'az must not be called in a dry run' }
+$dryLm = (& $lmScript -Location westeurope -Name t-load-test01 -Cells 'polling:idle,broker:10' -LedgerPath $lmLedger -DryRun *>&1 | Out-String -Width 4096)
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+$iLedger = $dryLm.IndexOf('written BEFORE anything is created'); $iStart = $dryLm.IndexOf('== 1. create the environment'); $iStop = $dryLm.IndexOf('== teardown: Stop-AzureEnv.ps1')
+Assert-True ($dryLm -notmatch 'must not be called' -and $dryLm -match 'dry run done' -and $iLedger -ge 0 -and $iStart -gt $iLedger -and $iStop -gt $iStart -and $dryLm -match 'az group delete --name rg-mcptasks-dev-t-load-test01' -and $dryLm -match '--remove-env-vars ServiceBus__Namespace' -and $dryLm -match '--set-env-vars ServiceBus__Namespace=' -and $dryLm -match '--min-replicas 4 --max-replicas 4' -and -not (Test-Path -LiteralPath $lmLedger)) 'dry run: ledger before the environment, mode switch, replicas, teardown last; no az command run, no ledger file'
+Assert-True ($dryLm -notmatch 'Password=' -and $dryLm -notmatch '[A-Za-z0-9]{32}') 'dry run output holds no credential'
+$lmText = Read-Text 'eng/azure/Invoke-AzureLoadMeasure.ps1'; $lmCommon = Read-Text 'eng/azure/LoadMeasureCommon.ps1'
+Assert-True ($lmCommon -match '(?s)finally \{\s*if \(\$started\) \{ \$teardown = \[int\]@\(& \$Steps\.Stop\)\[-1\] \}\s*& \$Steps\.Ledger ''close''' -and $lmCommon -match "(?s)& \`$Steps\.Ledger 'open'.*?try \{.*?& \`$Steps\.Start" -and $lmText -match 'Stop-AzureEnv\.ps1" -Name \$Name -Yes' -and $lmText -match 'if \(-not \$DryRun -and -not \$Yes\) \{ throw') 'runner text: the teardown is in finally, the ledger opens before Start, -Yes is required'
+Assert-True ($lmText -notmatch 'Write-Host[^\r\n]*\$ctx\.Conn' -and $lmText -notmatch 'adminPassword' -and $lmText -match "\`$ctx\.Conn = ''" -and $lmText -notmatch 'local-scripts/measure' -and $lmText -notmatch 'docs/tmp' -and $lmCommon -notmatch 'docs/tmp') 'runner text: the connection string is never printed and is cleared, no reference to private folders'
+Assert-True ($lmText -match 'Get-ConnectionStringPassword' -and $lmText -match 'TestResults/azure-load-measure') 'runner text: SQL errors mask the password; raw files go under the gitignored TestResults folder'
+. (Join-Path $PSScriptRoot 'LoadMeasureCommon.ps1')
+$rcWarn = "WARNING: The behavior of this command has been altered by the following extension: containerapp"
+Assert-True ((ConvertTo-ReplicaCount -Output "4`n") -eq 4 -and (ConvertTo-ReplicaCount -Output "4`r`n") -eq 4 -and (ConvertTo-ReplicaCount -Output @($rcWarn, '4')) -eq 4) 'replica count: a bare number, with CRLF, with a warning line'
+$rcNames = @('ca-sample--0000002-aaa-bbb', 'ca-sample--0000002-ccc-ddd', 'ca-sample--0000001-eee-fff')
+Assert-True ((ConvertTo-ReplicaCount -Output (($rcWarn + "`r`n" + ($rcNames -join "`r`n") + "`r`n"))) -eq 3 -and (ConvertTo-ReplicaCount -Output (@($rcWarn) + $rcNames)) -eq 3 -and (ConvertTo-ReplicaCount -Output $rcNames -Revision 'ca-sample--0000002') -eq 2 -and (ConvertTo-ReplicaCount -Output '') -eq 0) 'replica count: names parsed from a string or an array, warning ignored, only the latest revision counted, empty is 0'
+$rcWait = Read-Text 'eng/azure/Invoke-AzureLoadMeasure.ps1'
+Assert-True ($rcWait -match 'ConvertTo-ReplicaCount' -and $rcWait -match 'Last replica count' -and $rcWait -match 'Last /health/ready') 'the replica wait parses the count and names what it last saw on timeout'
+$pyExe = Find-WorkingPython
+if ($pyExe) {
+    $pyOut = & $pyExe -I -c "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())" (Join-Path $PSScriptRoot 'Measure-LoadClient.py') 2>&1 | Out-String
+    Assert-True ($LASTEXITCODE -eq 0) "Measure-LoadClient.py parses ($($pyOut.Trim()))"
+}
+else { Write-Host '  skip Python not found: Measure-LoadClient.py was not parsed' }
+$pyText = Read-Text 'eng/azure/Measure-LoadClient.py'
+Assert-True ($pyText -match 'X-Sample-Owner' -and $pyText -notmatch '(?i)authorization|bearer|password|secret' -and $pyText -match 'sys\.exit\(main\(\)\)') 'load client: owner header only, no credential handling'
+Assert-True ($pyText -match '"owner"\]' -and $pyText -match 'owner=owner') 'load client: tasks.csv has an owner column'
+$rc = @(ConvertTo-LoadCells -List 'broker:idle@8,polling:2@4,polling:10' -DefaultReplicas 3)
+Assert-True ($rc[0].Replicas -eq 8 -and $rc[0].Idle -and $rc[0].Rate -ceq 'idle' -and $rc[1].Replicas -eq 4 -and $rc[1].Rate -ceq '2' -and $rc[2].Replicas -eq 3 -and $rc[0].Name -ceq 'broker:idle@8') 'cell list: @N sets the replicas of a cell, default from -Replicas'
+foreach ($bad in 'broker:2@0', 'broker:2@11', 'broker:2@', 'broker:2@x') { Assert-Throws { ConvertTo-LoadCells -List $bad } 'Invalid cell' "cell list refuses '$bad'" }
+Assert-True ((Get-LoadSwitchCount -Cells $rc -InitialReplicas 3) -eq 3 -and (Get-LoadSwitchCount -Cells @(ConvertTo-LoadCells -List 'polling:idle,polling:2') -InitialReplicas 4) -eq 1) 'switch count: the first cell and every change of mode or replicas'
+Assert-True ((Test-InstancesSettled -Alive 4 -Active 4 -Expected 4 -Ready $true) -and -not (Test-InstancesSettled -Alive 4 -Active 8 -Expected 4 -Ready $true) -and -not (Test-InstancesSettled -Alive 8 -Active 8 -Expected 4 -Ready $true) -and -not (Test-InstancesSettled -Alive 2 -Active 4 -Expected 4 -Ready $true) -and -not (Test-InstancesSettled -Alive 4 -Active 4 -Expected 4 -Ready $false)) 'settled: alive = active = expected and ready (12 active with 8 alive is not settled)'
+Assert-True ((Test-CellInstances -Expected 4 -AliveStart 4 -AliveEnd 4) -eq '' -and (Test-CellInstances -Expected 4 -AliveStart 8 -AliveEnd 4) -match 'start: 8, expected 4' -and (Test-CellInstances -Expected 4 -AliveStart 4 -AliveEnd 3) -match 'end: 3' -and (Test-CellInstances -Expected 4 -AliveStart $null -AliveEnd $null) -eq '') 'cell validity: alive at start and end must equal the replica count'
+$hbB = @([pscustomobject]@{ key = 'h'; executions = 100; cpuUs = 1; text = 'UPDATE mcptasks.instances SET lease' }, [pscustomobject]@{ key = 'u'; executions = 5; cpuUs = 1; text = 'update mcptasks.tasks set' })
+$hbA = @([pscustomobject]@{ key = 'h'; executions = 220; cpuUs = 1; text = 'UPDATE mcptasks.instances SET lease' }, [pscustomobject]@{ key = 'u'; executions = 50; cpuUs = 1; text = 'update mcptasks.tasks set' })
+Assert-True ((Get-HeartbeatStatementCount -Before $hbB -After $hbA) -eq 120) 'heartbeat statements: only updates of the instances table'
+Assert-True ((Get-LogLineTime -Line '2026-12-21T15:58:49.017Z tool_ended x' -Fallback '2026-12-21T15:58:49.700Z') -eq [DateTimeOffset]::Parse('2026-12-21T15:58:49.017Z').ToUnixTimeMilliseconds() / 1000.0 -and (Get-LogLineTime -Line 'no stamp' -Fallback '2026-12-21T15:58:49.700Z') -eq [DateTimeOffset]::Parse('2026-12-21T15:58:49.700Z').ToUnixTimeMilliseconds() / 1000.0) 'log time: the stamp at the start of the line, else TimeGenerated'
+$cTasks = @(
+    [pscustomobject]@{ kind = 'cancel'; owner = 'lm1-0'; c_sent = '1000.000' }, [pscustomobject]@{ kind = 'cancel'; owner = 'lm1-10'; c_sent = '1000.500' },
+    [pscustomobject]@{ kind = 'cancel'; owner = 'lm1-20'; c_sent = '1001.000' }, [pscustomobject]@{ kind = 'cancel'; owner = 'lm1-30'; c_sent = '1002.000' },
+    [pscustomobject]@{ kind = 'plain'; owner = 'lm1-2'; c_sent = '' })
+$epoch = [DateTimeOffset]::FromUnixTimeSeconds(1000)
+$cLog = @(
+    [pscustomobject]@{ TimeGenerated = $epoch.AddMilliseconds(800).ToString('o'); Log_s = ($epoch.AddMilliseconds(100).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') + ' tool_ended tool=sleep marker=lm1-0 instance=a outcome=cancelled') },
+    [pscustomobject]@{ TimeGenerated = $epoch.AddMilliseconds(1600).ToString('o'); Log_s = ($epoch.AddMilliseconds(900).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') + ' tool_ended tool=sleep marker=lm1-10 instance=b outcome=cancelled') },
+    [pscustomobject]@{ TimeGenerated = $epoch.AddMilliseconds(5000).ToString('o'); Log_s = 'tool_ended tool=sleep marker=lm1-10 instance=b outcome=cancelled' },
+    [pscustomobject]@{ TimeGenerated = $epoch.AddMilliseconds(2000).ToString('o'); Log_s = 'tool_ended tool=sleep marker=lm1-20 instance=c outcome=cancelled' },
+    [pscustomobject]@{ TimeGenerated = $epoch.AddMilliseconds(2000).ToString('o'); Log_s = 'tool_ended tool=sleep marker=lm1-2 instance=c outcome=cancelled' },
+    [pscustomobject]@{ TimeGenerated = $epoch.AddMilliseconds(2000).ToString('o'); Log_s = 'tool_ended tool=sleep marker=lm1-30 instance=c outcome=completed' })
+$cs = Get-CancelSeenStats -Tasks $cTasks -LogRows $cLog
+Assert-True ($cs.Cancels -eq 4 -and $cs.Matched -eq 3 -and $cs.Median -eq 400 -and $cs.P90 -eq 1000 -and $cs.Max -eq 1000) "cancel seen: join by owner, first line per owner, only cancelled, plain tasks ignored (got $($cs.Matched) $($cs.Median) $($cs.P90) $($cs.Max))"
+Assert-True ($null -eq (Get-CancelSeenStats -Tasks $cTasks -LogRows @()).Median -and (Get-CancelSeenStats -Tasks $cTasks -LogRows @()).Matched -eq 0) 'cancel seen: no log lines, no figures'
+$mdR = Format-LoadResults -Meta ([pscustomobject]@{ Name = 'x'; Location = 'l'; Started = 's'; Commit = 'c'; Replicas = 4; Sku = 'S2'; Seconds = 180; EstimateUsd = 1; PerHourUsd = 0.5; TeardownExit = 0; Reason = '' }) -Results @([pscustomobject]@{ Cell = 'broker:idle@8'; Replicas = 8; SwitchWaitSeconds = 215; CancelSeen = $cs; Summary = $null; Aborted = $false; PerReplica = @(); StatementTypes = $null })
+Assert-True ($mdR -match '\| Replicas \|' -and $mdR -match 'broker:idle@8 \| 8 \| 215 \|' -and $mdR -match '400 / 1000 / 1000 \(3 of 4\)' -and $mdR -match 'not synchronised') 'results document: replicas, switch wait, cancel seen and the clock note'
+$swLog = New-Object System.Collections.ArrayList
+$swSteps = New-FakeLoadSteps $swLog
+$swSteps.SetMode = { param($Mode, $Reps) $null = $swLog.Add("mode-$Mode@$Reps"); 42 }.GetNewClosure()
+$swRun = Invoke-LoadMeasureRun -Cells @(ConvertTo-LoadCells -List 'polling:idle,polling:2@8,polling:10@8,broker:2@8') -Steps $swSteps -MaxMinutes 600 -MaxUsd 50 -Prices $prices
+Assert-True (($swLog -join ',') -ceq 'ledger-open,start,mode-polling@4,cell-polling:idle,mode-polling@8,cell-polling:2@8,cell-polling:10@8,mode-broker@8,cell-broker:2@8,collect-4,stop,ledger-close' -and $swRun.Results[1].SwitchWaitSeconds -eq 42 -and $null -eq $swRun.Results[2].SwitchWaitSeconds) 'run: a change of replica count or mode is a switch whose wait is recorded; no change, no switch'
+$lmRun = Read-Text 'eng/azure/Invoke-AzureLoadMeasure.ps1'
+Assert-True ($lmRun -match 'Wait-LoadOldReplicasGone' -and $lmRun -match 'mcptasks\.instances' -and $lmRun -match 'DATEADD\(second, 60' -and $lmRun -match 'AddMinutes\(10\)' -and $lmRun -match '-ge 2' -and $lmRun -match 'old instances alive is invalid') 'runner text: after a switch it waits (cap 10 min) on the instance table until alive = active = expected'
+$specLm = Read-Text 'docs/specs/cloud.md'; $setupLm = Read-Text 'deploy/azure/SETUP.md'
+Assert-True ($specLm -match '\| CLD-081 \|' -and $specLm -match '\| CLD-082 \|' -and $specLm -match '\| CLD-083 \|' -and $setupLm -match '(?m)^## 26\. Load measurement' -and $setupLm -match 'Invoke-AzureLoadMeasure\.ps1' -and $setupLm -match '-MaxUsd' -and $setupLm -match '-MaxMinutes') 'the spec has CLD-081 to CLD-083 and SETUP.md section 26 describes the runner and its caps'
+Remove-Item -LiteralPath $lmLedger -ErrorAction SilentlyContinue
+
 Write-Host '== no secrets or personal data in the files of this module (CLD-023)'
 $files = @()
 $files += Get-ChildItem (Join-Path $repo 'deploy/azure') -Recurse -File
@@ -1036,7 +1232,7 @@ if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
     Remove-Item 'function:az' -ErrorAction SilentlyContinue
     $azExe = (Get-Command az -CommandType Application | Select-Object -First 1).Source
     $azVer = (& $azExe bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
-    foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'modules/service-bus.bicep', 'foundation/budget.bicep') {
+    foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'modules/service-bus.bicep', 'modules/log-workspace.bicep', 'modules/monitoring.bicep', 'foundation/budget.bicep') {
         $p = Join-Path $repo "deploy/azure/$b"
         # stdout and stderr are captured separately (stderr to a temp file), so a stderr notice cannot hide in the generated JSON
         $errFile = [System.IO.Path]::GetTempFileName()

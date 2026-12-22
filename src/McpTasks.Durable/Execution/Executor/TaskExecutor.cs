@@ -15,7 +15,7 @@ namespace McpTasks.Durable.Execution.Executor;
 
 /// <summary>Runs claimed tools in-process and ends their tasks.</summary>
 /// <remarks>
-/// EXE-001, EXE-002, EXE-005, EXE-006, EXE-007, EXE-020…027, EXE-030…035, EXE-037, EXE-038, EXE-039
+/// EXE-001, EXE-002, EXE-005, EXE-006, EXE-007, EXE-020…027, EXE-030…035, EXE-037, EXE-038, EXE-039, EXE-040, EXE-041, TEL-014
 /// </remarks>
 internal sealed partial class TaskExecutor : ITaskExecutor
 {
@@ -26,6 +26,7 @@ internal sealed partial class TaskExecutor : ITaskExecutor
     private const string NotStoredMessage = "The outcome of the task could not be stored.";
     private const string AbandonedMessage = "The server stopped running the task before it finished.";
 
+    private readonly IMcpTasksTracing _tracing;
     private readonly ITaskToolInvoker _invoker;
     private readonly IInstanceState _instance;
     private readonly CancellationRegistry _registry;
@@ -41,6 +42,11 @@ internal sealed partial class TaskExecutor : ITaskExecutor
     private readonly Lock _gate = new();
     private readonly ConcurrentDictionary<Guid, TaskExecution> _executions = new();
     private readonly HashSet<Guid> _abandoned = [];
+
+    // Tasks whose tool was started here, with the registration, until a final move for them is stored
+    // (EXE-040). Guarded by the lock.
+    private readonly Dictionary<Guid, Guid> _started = [];
+    private Guid _startedInstance;
     private bool _ending;
 
     public TaskExecutor(
@@ -54,9 +60,11 @@ internal sealed partial class TaskExecutor : ITaskExecutor
         ITaskStatements statements,
         TimeProvider timeProvider,
         IMcpTasksMetrics metrics,
+        IMcpTasksTracing tracing,
         IOptions<DurableTasksOptions> options,
         ILogger<TaskExecutor> logger)
     {
+        _tracing = tracing;
         _invoker = invoker;
         _instance = instance;
         _registry = registry;
@@ -114,6 +122,7 @@ internal sealed partial class TaskExecutor : ITaskExecutor
                 wait => _ = Task.Run(() => TimeOutAsync(execution, wait), CancellationToken.None),
                 token);
             _executions[task.TaskId] = execution;
+            RememberStarted(task.TaskId, instanceId);
             ending = _ending;
         }
 
@@ -141,15 +150,19 @@ internal sealed partial class TaskExecutor : ITaskExecutor
             lock (_gate)
             {
                 Forget(execution);
+
+                // The tool did not run, so it is not remembered as started (EXE-041).
+                _started.Remove(task.TaskId);
             }
 
             throw;
         }
     }
 
-    /// <remarks>EXE-039</remarks>
+    /// <remarks>EXE-039, EXE-040, EXE-041</remarks>
     public bool TryFailAbandoned(Guid taskId, Guid instanceId)
     {
+        bool ranHere;
         lock (_gate)
         {
             if (_ending
@@ -160,10 +173,31 @@ internal sealed partial class TaskExecutor : ITaskExecutor
             {
                 return false;
             }
+
+            // Absent from the memory of this registration: the tool never ran here. Whatever the
+            // memory cannot tell stays a failure.
+            ranHere = _started.TryGetValue(taskId, out var owner) && owner == instanceId;
         }
 
-        _ = Task.Run(() => FailAbandonedAsync(taskId, instanceId), CancellationToken.None);
+        _ = Task.Run(() => EndAbandonedAsync(taskId, instanceId, ranHere), CancellationToken.None);
         return true;
+    }
+
+    // Called with the lock held. A new registration drops what an older one remembered: its tasks
+    // belong to another owner (EXE-040).
+    private void RememberStarted(Guid taskId, Guid instanceId)
+    {
+        if (_startedInstance != instanceId)
+        {
+            foreach (var key in _started.Where(entry => entry.Value != instanceId).Select(entry => entry.Key).ToList())
+            {
+                _started.Remove(key);
+            }
+
+            _startedInstance = instanceId;
+        }
+
+        _started[taskId] = instanceId;
     }
 
     /// <remarks>EXE-021, EXE-022, EXE-024, EXE-027</remarks>
@@ -245,6 +279,7 @@ internal sealed partial class TaskExecutor : ITaskExecutor
         }
         else if (outcome is FinalMoveResult.Moved or FinalMoveResult.EndedElsewhere)
         {
+            execution.IsMoveStored = true;
             if (outcome == FinalMoveResult.Moved)
             {
                 Notify(request);
@@ -279,32 +314,40 @@ internal sealed partial class TaskExecutor : ITaskExecutor
     {
         _registry.Remove(execution.Claimed.TaskId);
         _executions.TryRemove(execution.Claimed.TaskId, out _);
+
+        // Until a move is stored, the task stays remembered as one that ran here (EXE-040).
+        if (execution.IsMoveStored)
+        {
+            _started.Remove(execution.Claimed.TaskId);
+        }
     }
 
     // Ends a task that is claimed by this instance and that it is not running (EXE-039).
-    private async Task FailAbandonedAsync(Guid taskId, Guid instanceId)
+    private async Task EndAbandonedAsync(Guid taskId, Guid instanceId, bool ranHere)
     {
         try
         {
-            var request = CreateMove(
-                taskId,
-                instanceId,
-                TaskTerminalStatus.Failed,
-                TaskTerminalReason.ToolError,
-                AbandonedMessage,
-                result: null);
-            var outcome = await _finalMove.RunAsync(request, static () => true, CancellationToken.None)
-                .ConfigureAwait(false);
-            if (outcome == FinalMoveResult.Moved)
+            if (ranHere)
             {
-                Notify(request);
+                await FailAbandonedAsync(taskId, instanceId).ConfigureAwait(false);
+            }
+            else
+            {
+                await RequeueAbandonedAsync(taskId, instanceId).ConfigureAwait(false);
             }
         }
 #pragma warning disable CA1031 // Nobody awaits this task; a later call tries again.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogAbandonedFailed(exception, taskId);
+            if (ranHere)
+            {
+                LogAbandonedFailed(exception, taskId);
+            }
+            else
+            {
+                LogRequeueFailed(exception, taskId);
+            }
         }
         finally
         {
@@ -312,6 +355,59 @@ internal sealed partial class TaskExecutor : ITaskExecutor
             {
                 _abandoned.Remove(taskId);
             }
+        }
+    }
+
+    // The tool ran here and its end was not stored: it fails (EXE-040).
+    private async Task FailAbandonedAsync(Guid taskId, Guid instanceId)
+    {
+        var request = CreateMove(
+            taskId,
+            instanceId,
+            TaskTerminalStatus.Failed,
+            TaskTerminalReason.ToolError,
+            AbandonedMessage,
+            result: null);
+        var outcome = await _finalMove.RunAsync(request, static () => true, CancellationToken.None)
+            .ConfigureAwait(false);
+        if (outcome is FinalMoveResult.Moved or FinalMoveResult.EndedElsewhere)
+        {
+            lock (_gate)
+            {
+                _started.Remove(taskId);
+            }
+        }
+
+        if (outcome == FinalMoveResult.Moved)
+        {
+            Notify(request);
+        }
+    }
+
+    // The tool never ran here: the task goes back to the queue, once; the next poll asks again if it
+    // fails (EXE-041).
+    private async Task RequeueAbandonedAsync(Guid taskId, Guid instanceId)
+    {
+        var connection = await _storage
+            .OpenConnectionAsync(ConnectionPlane.Data, CancellationToken.None)
+            .ConfigureAwait(false);
+        await using (connection.ConfigureAwait(false))
+        {
+            // The same refusals as at the request, checked again once the connection is open (EXE-007).
+            lock (_gate)
+            {
+                if (_ending
+                    || _executions.ContainsKey(taskId)
+                    || _instance.IsFenced
+                    || _instance.InstanceId != instanceId
+                    || (_started.TryGetValue(taskId, out var owner) && owner == instanceId))
+                {
+                    return;
+                }
+            }
+
+            await _statements.RequeueTaskAsync(connection, taskId, instanceId, CancellationToken.None)
+                .ConfigureAwait(false);
         }
     }
 
@@ -338,6 +434,11 @@ internal sealed partial class TaskExecutor : ITaskExecutor
             if (outcome == FinalMoveResult.NotClaimed || (unmoved && !TryClaim()))
             {
                 return;
+            }
+
+            if (outcome is FinalMoveResult.Moved or FinalMoveResult.EndedElsewhere)
+            {
+                execution.IsMoveStored = true;
             }
 
             if (outcome == FinalMoveResult.Moved)
@@ -385,6 +486,13 @@ internal sealed partial class TaskExecutor : ITaskExecutor
 
             token.ThrowIfCancellationRequested();
 
+            // The whole run, a root started and finished on this thread, so the final move is its
+            // child (TEL-014).
+            using var span = _tracing.StartExecution(
+                taskId.ToString(),
+                execution.Claimed.ToolName,
+                execution.InstanceId.ToString());
+
             var request = await InvokeAsync(execution, token).ConfigureAwait(false);
             if (request is null)
             {
@@ -411,13 +519,29 @@ internal sealed partial class TaskExecutor : ITaskExecutor
                     .ConfigureAwait(false);
             }
 
+            if (outcome is FinalMoveResult.Moved or FinalMoveResult.EndedElsewhere)
+            {
+                execution.IsMoveStored = true;
+            }
+
             if (outcome == FinalMoveResult.Moved)
             {
+                // The values of the metric (TEL-004, TEL-014).
+                var status = StoredValues.From(request.Status);
+                _tracing.SetTerminal(
+                    span,
+                    status,
+                    request.Status == TaskTerminalStatus.Failed ? StoredValues.From(request.Reason) ?? status : status);
                 Notify(request);
             }
             else if (outcome == FinalMoveResult.EndedElsewhere)
             {
+                _tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
                 _registry.Cancel(taskId);
+            }
+            else if (outcome is FinalMoveResult.GivenUp or FinalMoveResult.Failed)
+            {
+                _tracing.SetInfrastructureFailure(span);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -557,6 +681,9 @@ internal sealed partial class TaskExecutor : ITaskExecutor
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The execution of task {TaskId} failed; the task may stay active.")]
     private partial void LogExecutionFailed(Exception exception, Guid taskId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The abandoned task {TaskId} was not returned to the queue.")]
+    private partial void LogRequeueFailed(Exception exception, Guid taskId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The abandoned task {TaskId} was not ended.")]
     private partial void LogAbandonedFailed(Exception exception, Guid taskId);

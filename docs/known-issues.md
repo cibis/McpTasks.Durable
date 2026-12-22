@@ -13,9 +13,8 @@ Difficulty is an estimate: **S** under a day, **M** one to three days, **L** a w
 | 5 | Retrying a call whose insert was reported failed can run the tool twice | Client-supplied idempotency keys (new feature) | L |
 | 6 | Each accepted call reads the task back on a second connection | Return the stored times from the insert (storage and both providers) | M |
 | 7 | The SDK logs every refused call as an error with a stack trace | Not possible with SDK 2.4.0; filter entries; report upstream | S |
-| 8 | Packages carry no project or repository address | The release build passes it once the repository exists | S |
-| 9 | The fast test subset takes about 9 minutes | Move the slowest tests out of it | S |
-| 10 | Documents behind the code: `07-state-machine.md`, §6.7, §6.3, §4.1; no `Origin` or capability text in the architecture; Compose README gaps (Toxiproxy user agent, `down --profile`); SQL Server guide lacks `CREATE USER` | Edit; add a drift check | S |
+| 8 | The fast test subset takes about 9 minutes | Move the slowest tests out of it | S |
+| 9 | Documents behind the code: `07-state-machine.md`, §6.7, §6.3, §4.1; no `Origin` or capability text in the architecture; Compose README gaps (Toxiproxy user agent, `down --profile`); SQL Server guide lacks `CREATE USER` | Edit; add a drift check | S |
 
 ## Compliance with the MCP Tasks extension
 
@@ -48,23 +47,26 @@ oversized results complete with an error result.
 
 ## Not built
 
-The `dotnet new` template (the project is not packable; 1.0.0-preview.2 ships five packages); host notes and some
-guides; tracing spans and the unreadable-request rule (CTL-027, TEL-010: Open); 18 of the 24 chaos and load
-scenarios; the authenticated sample in Azure. Kubernetes is not supported (DD-11).
+The `dotnet new` template (the project is not packable; 1.0.0 ships five packages); host notes and some
+guides; the unreadable-request rule (CTL-027: Open); 18 of the 24 chaos and load
+scenarios. Tracing spans exist (TEL-010 to TEL-017) and have run only in tests, not on Azure; the authenticated sample
+has not run in Azure. Kubernetes is not supported (DD-11).
 
 ## Not verified
 
 - The Azure system-scenario stage (`AZURE_STAGE2`) has not run; the Azure `fast` and `full` tiers and the release pipeline (rehearsal, publish and verification of the published packages) have run on a hosted runner. 1.0.0-preview.1 and 1.0.0-preview.2 are published to NuGet.
 - The Service Bus broker has run on Azure (tier `broker` and the parity run, with Azure SQL); its leader-session take-over under failure is unmeasured (DD-14). PostgreSQL with the broker is tested only locally with the in-memory broker. The GitHub workflows do not run the `broker` tier (the release pipeline publishes the broker package).
-- Residual broker risk: a crash or ended request between a cancel or answer write and its signal, with no repeat by the client, lets a cancelled tool run to its end or an answered wait reach its input timeout (DD-14).
-- Microsoft Entra ID as the identity provider, including whether it accepts the MCP Inspector's login request.
+- Broker mode measured on a local Service Bus emulator only: while the broker is unreachable no queued task starts until it answers again (the instances claim only after a wake-up they took, CTL-055), cancels and answers fail with a retryable error, and the first claim after the broker returns can take tens of seconds when a backlog built up. Polling mode is not affected. Broker latencies measured locally are lower bounds for Azure. Broker mode with 16 instances has not been run (the local emulator refuses more than about 10 connections; this is an emulator limit).
+- A cancel or answer whose signal was never sent (a crash or ended request after the database write, with no repeat by the client) is found within about 35 s by the check of CTL-071 (DD-14); this check has run only in tests, not on Azure.
+- Microsoft Entra ID as the identity provider: tokens of a real tenant (two test users, scope `mcp.access`, v2 tokens) were accepted by the authenticated sample, and a missing, malformed, tampered or other-audience token got 401. An interactive sign-in through the Microsoft sign-in page (authorization code with PKCE, redirect to `127.0.0.1`) gave a token the sample accepted, and with real tokens of two different users, neither could read, cancel or update the other's task. All of this ran locally on PostgreSQL. Not tested: tokens of another tenant, whether Entra accepts the MCP Inspector's login request, the consent screen, and the authenticated sample hosted on Azure (the environment scripts deploy the sample without authentication).
 - Azure SQL Managed Instance; PgBouncer; soak, envelope and cleaner catch-up tests; availability-group failover;
   stdio, stateful HTTP and older clients beyond the tests; a second schema version; Linux and macOS.
-- On Azure: the queue-depth scaler on Azure SQL (off by default), CPU between requests, the manual Inspector tests.
+- Broker mode against polling mode: the figures in the signal broker guide come from one run per figure (SQL Server on Azure with Service Bus; PostgreSQL and SQL Server locally with the emulator). Not measured: more than 20 instances, task rates above 50 per second, and the Service Bus cost. The statement counts of the database are read from its plan cache and are approximate, except for the task-read statement.
+- On Azure: the queue-depth scaler is off by default. A scale rule with the same query added to a running app scaled 2 to 3 replicas within about 15 s of a burst and back to 2 about 7 minutes after it; the `enableQueueScaling` switch of the Bicep module itself and a run that needs the maximum replica count were not exercised. CPU between requests is not tested.
 - The Unix-only behaviours of the local `prestop` endpoint (replacing a stale socket file, keeping a file with
   content, no network port, account-only access, a relative socket path, the explicit endpoint option) have no test.
 
 ## Next steps before 1.0
 
-Monitoring of the alert conditions of architecture §12, operations guides, a security review, then preview releases
-with feedback. A faster system-test run on Azure (shorter termination grace, one restart for the two LT-L3 rows).
+Run the alert rules of architecture §12 on Azure (they are defined and checked only locally), operations guides, and
+the Azure validation listed under "Not verified". A faster system-test run on Azure (shorter termination grace, one restart for the two LT-L3 rows).

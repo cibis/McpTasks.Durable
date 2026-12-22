@@ -100,6 +100,41 @@ Assert-True ($c.Exit -ne 0 -and $c.Output -match 'no non-empty section') 'the sc
 $c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Tag', 'v0.9.0', '-ChangelogPath', $logFile)
 Assert-True ($c.Exit -ne 0 -and $c.Output -match 'lower than the minimum') 'the script fails below the minimum even with a CHANGELOG section'
 
+Write-Host '== stable and preview releases (CLD-030, CLD-033)'
+$stableLog = "# Changelog`n`n## [Unreleased]`n`n## [1.0.0] - 2027-01-15`n`n### Added`n- stable thing`n`n## [1.0.0-preview.2] - 2026-12-13`n- p`n"
+$stableFile = Join-Path $temp 'CHANGELOG-stable.md'
+[IO.File]::WriteAllText($stableFile, $stableLog)
+$stableOut = Join-Path $temp 'gh-output-stable.txt'
+$env:GITHUB_OUTPUT = $stableOut
+try { $c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Tag', 'v1.0.0', '-ChangelogPath', $stableFile, '-GitHubOutput') }
+finally { Remove-Item Env:GITHUB_OUTPUT -ErrorAction SilentlyContinue }
+$out = [IO.File]::ReadAllText($stableOut)
+Assert-True ($c.Exit -eq 0 -and $out -match 'version=1\.0\.0\b' -and $out -match 'tag=v1\.0\.0\b' -and $out -match 'prerelease=false') 'a stable tag v1.0.0 is accepted, prerelease=false, tag v1.0.0'
+$previewOut = Join-Path $temp 'gh-output-preview.txt'
+$env:GITHUB_OUTPUT = $previewOut
+try { $c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Version', '1.0.0-preview.2', '-ChangelogPath', $stableFile, '-GitHubOutput') }
+finally { Remove-Item Env:GITHUB_OUTPUT -ErrorAction SilentlyContinue }
+$out = [IO.File]::ReadAllText($previewOut)
+Assert-True ($c.Exit -eq 0 -and $out -match 'version=1\.0\.0-preview\.2' -and $out -match 'prerelease=true') 'a preview version is accepted, prerelease=true'
+$c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Tag', 'v1.0', '-ChangelogPath', $stableFile)
+Assert-True ($c.Exit -ne 0 -and $c.Output -match 'strict SemVer') 'a malformed tag (v1.0) is refused'
+$c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Version', '1.0.0.0', '-ChangelogPath', $stableFile)
+Assert-True ($c.Exit -ne 0 -and $c.Output -match 'strict SemVer') 'a four-part version is refused'
+$undated = "# Changelog`n`n## [1.0.0]`n- x`n"
+$undatedFile = Join-Path $temp 'CHANGELOG-undated.md'; [IO.File]::WriteAllText($undatedFile, $undated)
+$c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Tag', 'v1.0.0', '-ChangelogPath', $undatedFile)
+Assert-True ($c.Exit -ne 0 -and $c.Output -match 'must carry a date') 'a stable release needs a dated CHANGELOG section'
+$unrel = "# Changelog`n`n## [Unreleased]`n- pending`n`n## [1.0.0] - 2027-01-15`n- x`n"
+$unrelFile = Join-Path $temp 'CHANGELOG-unrel.md'; [IO.File]::WriteAllText($unrelFile, $unrel)
+$c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Tag', 'v1.0.0', '-ChangelogPath', $unrelFile)
+Assert-True ($c.Exit -ne 0 -and $c.Output -match 'Unreleased') 'a stable release refuses entries left under Unreleased'
+$c = Invoke-Child (Join-Path $PSScriptRoot 'Get-ReleaseVersion.ps1') @('-Tag', 'v1.0.0-preview.1', '-ChangelogPath', $logFile)
+Assert-True ($c.Exit -eq 0) 'a preview release is not held to the stable CHANGELOG rules (Unreleased entries allowed)'
+Assert-True ((Get-StableChangelogProblems $stableLog '1.0.0').Count -eq 0) 'a dated section and an empty Unreleased pass'
+Assert-True ((Compare-SemVer (ConvertFrom-SemVer '1.0.0') (ConvertFrom-SemVer $script:MinimumReleaseVersion)) -eq 1) '1.0.0 is above the minimum release version'
+Assert-True (Test-VersionInIndex '{"versions":["1.0.0-preview.2","1.0.0"]}' '1.0.0') 'the flat container lookup finds a stable version'
+Assert-True (-not (Test-VersionInIndex '{"versions":["1.0.0-preview.2"]}' '1.0.0')) 'a prerelease does not satisfy the stable version'
+
 Write-Host '== nuget.org index helpers (no network)'
 Assert-True ((Get-FlatContainerUrl 'McpTasks.Durable') -ceq 'https://api.nuget.org/v3-flatcontainer/mcptasks.durable/index.json') 'flat container URL is lower case'
 Assert-True (Test-VersionInIndex '{"versions":["0.9.0","1.0.0-preview.1"]}' '1.0.0-preview.1') 'a listed version is found'
@@ -226,6 +261,8 @@ Assert-True ($rel -notmatch 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+
 Assert-True ($rel -match 'RELEASE_REQUIRE_AZURE_EVIDENCE' -and $rel -match 'RELEASE_ATTEST' -and $rel -match 'released without Azure evidence') 'evidence and attestation switches, prominent warning'
 Assert-True ($rel -match 'repository\.fork') 'never runs for forks'
 Assert-True ($rel -match "github\.event_name == 'push'" -and $rel -match "publish == 'true'") 'publish runs only for a pushed tag'
+Assert-True ($rel -match 'PRERELEASE" = "true"\ \]; then flag="--prerelease"; else flag="--latest"') 'the GitHub release is flagged pre-release for a prerelease version and latest for a stable one'
+Assert-True ($rel -match 'prerelease: \$\{\{ steps\.version\.outputs\.prerelease \}\}') 'validate outputs the prerelease flag'
 Assert-True ($rel -match 'merge-base --is-ancestor') 'the commit must be reachable from main'
 Assert-True ($rel -match 'Wait-NuGetIndex\.ps1 -Version \$env:VERSION -Mode Absent' -and $rel -match 'Mode Present') 'nuget.org checks before and after publishing'
 Assert-True (([regex]::Matches($rel, 'id-token: write')).Count -eq 1) 'id-token: write only once (publish; the attestation runs there, on the files that were tested)'

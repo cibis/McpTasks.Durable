@@ -5,13 +5,13 @@ and talk to it over MCP/HTTP only. Each test runs on PostgreSQL and on SQL Serve
 
 | Folder | Covers | Source of truth |
 |---|---|---|
-| `Chaos/` | Scenarios 1–16 (cancel, answer, crash, pause, outage, partition, rollout, scale-in, admission, …) | `docs/architecture/13-test-matrix.md` §13.1 |
-| `Load/` | L1–L8 (envelope, saturation, backlog polling, soak, answer burst, admission accuracy, cleaner, connections) | `docs/architecture/13-test-matrix.md` §13.2 |
+| `Chaos/` | CH-01…16 of the matrix (implemented: CH-03, CH-04, CH-06, CH-15) | `docs/architecture/13-test-matrix.md` §13.1 |
+| `Load/` | LT-L1…L8 of the matrix (implemented: LT-L2, LT-L3) | `docs/architecture/13-test-matrix.md` §13.2 |
 
 Environments:
 
 - **Local:** `deploy/compose` with the `postgres` or `sqlserver` profile; Toxiproxy for partitions.
-- **Azure:** `MCPTASKS_SYSTEM_TARGET=azure` runs the SQL Server rows of LT-L3 and CH-15 against the sample server on Azure Container Apps with an Azure SQL S1 database (13 of 16 cases skip with named gaps; `CLAUDE.md`, "Azure gaps"). On Azure the task database is the only evidence: no server log is read, and what the rows cannot show is reported as `not checked on Azure: <claim>`. Started by hand (`deploy/azure/SETUP.md` section 20) or by the manual workflow `azure.yml`. There is no nightly run.
+- **Azure:** `MCPTASKS_SYSTEM_TARGET=azure` runs the SQL Server rows of LT-L3 and CH-15 against the sample server on Azure Container Apps with an Azure SQL S1 database (every other scenario skips with a named gap; `CLAUDE.md`, "Azure gaps"). On Azure the task database is the only evidence: no server log is read, and what the rows cannot show is reported as `not checked on Azure: <claim>`. Started by hand (`deploy/azure/SETUP.md` section 20) or by the manual workflow `azure.yml`. There is no nightly run.
 
 Naming: one class per scenario, `[Trait("Category", "System")]` plus
 `[Trait("Scenario", "CH-03")]` or `[Trait("Scenario", "LT-L2")]`.

@@ -4,6 +4,7 @@ using McpTasks.Durable.ControlPlane.Heartbeat;
 using McpTasks.Durable.ControlPlane.InstanceLoop;
 using McpTasks.Durable.Execution.Contracts;
 using McpTasks.Durable.Hosting.Contracts;
+using McpTasks.Durable.Telemetry.Contracts;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using InstanceState = McpTasks.Durable.ControlPlane.Heartbeat.InstanceState;
@@ -20,7 +21,9 @@ namespace McpTasks.Durable.ControlPlane.Broker;
 internal sealed partial class BrokerCoordinator : IWorkCoordinator
 {
     private static readonly TimeSpan ReceiveWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan OwnTaskPollInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan OutageLimit = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ClaimSpacing = TimeSpan.FromMilliseconds(500);
 
     private readonly IMcpTaskSignalBroker _broker;
     private readonly InstanceSteps _steps;
@@ -29,6 +32,7 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
     private readonly ISlotAccounting _slots;
     private readonly ITaskToolCatalog _tools;
     private readonly InstanceState _state;
+    private readonly IMcpTasksTracing _tracing;
     private readonly AdmissionStatistics _statistics;
     private readonly TimeProvider _timeProvider;
     private readonly DurableTasksOptions _options;
@@ -46,7 +50,11 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
     private IAsyncDisposable? _subscription;
     private Guid _subscribedFor;
     private bool _synced;
-    private bool _lastClaimFoundWork;
+    private long _nextOwnTaskPoll;
+    private bool _lastClaimFull;
+    private long? _lastClaimStarted;
+    private bool _wakeUpHeld;
+    private long _holdUntil;
     private long? _brokerFailingSince;
 
     public BrokerCoordinator(
@@ -57,6 +65,7 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
         ISlotAccounting slots,
         ITaskToolCatalog tools,
         InstanceState state,
+        IMcpTasksTracing tracing,
         AdmissionStatistics statistics,
         TimeProvider timeProvider,
         IOptions<DurableTasksOptions> options,
@@ -69,6 +78,7 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
         _slots = slots;
         _tools = tools;
         _state = state;
+        _tracing = tracing;
         _statistics = statistics;
         _timeProvider = timeProvider;
         _options = options.Value;
@@ -128,6 +138,9 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
             return false;
         }
 
+        // Before every early return below, and not stopped by a broker outage: a database call (CTL-053).
+        await CheckOwnTasksAsync(instanceId, stop).ConfigureAwait(false);
+
         // Subscribed before the poll, so no signal falls between the two (CTL-053).
         if (_subscribedFor != instanceId && !await SubscribeAsync(instanceId, stop).ConfigureAwait(false))
         {
@@ -155,12 +168,27 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
             return false;
         }
 
-        // Claims without a wake-up: again while the last one found work, which also covers a freed
-        // slot after a full claim. Not while the broker is reported unreachable (CTL-054, CTL-055).
-        if (!_state.IsBrokerUnreachable && _lastClaimFoundWork)
+        // Claims without a wake-up: again while the last one was full, which also covers a freed
+        // slot after a full claim. Not held. Not while the broker is reported unreachable (CTL-054, CTL-055).
+        if (!_state.IsBrokerUnreachable && _lastClaimFull)
         {
             await ClaimAsync(instanceId, stop).ConfigureAwait(false);
             return false;
+        }
+
+        // A wake-up taken less than 500 ms after the last claim started is held until then; the wait
+        // ends early for stop, a statistics request or a thread wake, and the iteration starts again
+        // (CTL-054 a, CTL-068, CTL-053).
+        if (_wakeUpHeld)
+        {
+            if (_timeProvider.GetTimestamp() < _holdUntil)
+            {
+                _thread.WaitUntil(_holdUntil);
+                return true;
+            }
+
+            await ClaimAsync(instanceId, stop).ConfigureAwait(false);
+            return true;
         }
 
         McpTaskWork? work;
@@ -208,7 +236,16 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
 
         if (work is not null)
         {
-            await ClaimAsync(instanceId, stop).ConfigureAwait(false);
+            if (_lastClaimStarted is { } last
+                && _timeProvider.GetElapsedTime(last) < ClaimSpacing)
+            {
+                _wakeUpHeld = true;
+                _holdUntil = ControlThread.After(_timeProvider, last, ClaimSpacing);
+            }
+            else
+            {
+                await ClaimAsync(instanceId, stop).ConfigureAwait(false);
+            }
         }
 
         return true;
@@ -292,9 +329,36 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
         }
     }
 
+    // While this instance has a task of its own (a registry entry or a held wait), the poll runs at
+    // least every 30 s, to catch a lost cancel or answer signal (CTL-053). A failure is logged only.
+    private async Task CheckOwnTasksAsync(Guid instanceId, CancellationToken stop)
+    {
+        if (_timeProvider.GetTimestamp() < _nextOwnTaskPoll
+            || (_slots.WaitingCount == 0 && _registry.Snapshot().Count == 0))
+        {
+            return;
+        }
+
+        try
+        {
+            await SyncAsync(instanceId, stop).ConfigureAwait(false);
+            HandOverPendingAnswers(instanceId);
+        }
+#pragma warning disable CA1031 // A failed check is tried again at the next interval; the iteration goes on.
+        catch (Exception exception) when (!stop.IsCancellationRequested)
+#pragma warning restore CA1031
+        {
+            LogIterationFailed(exception);
+        }
+    }
+
     // The poll statement once, acted on as the polling loop does (CTL-053).
     private async Task SyncAsync(Guid instanceId, CancellationToken stop)
     {
+        // Set first, so a failing poll is tried again after the interval, not at once.
+        _nextOwnTaskPoll = ControlThread.After(
+            _timeProvider, _timeProvider.GetTimestamp(), ControlThread.Jittered(OwnTaskPollInterval));
+
         var connection = await _steps.ConnectAsync(stop).ConfigureAwait(false);
         await using (connection.ConfigureAwait(false))
         {
@@ -311,6 +375,13 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
     // On a broker thread; never blocks and does no I/O (CTL-053).
     private Task OnSignal(Guid instanceId, McpTaskSignal signal)
     {
+        // One span for each signal received, a new root (TEL-015).
+        using var span = _tracing.StartSignalReceive(instanceId.ToString());
+        if (signal.Kind != McpTaskSignalKind.InstanceRegistered)
+        {
+            _tracing.SetTaskId(span, signal.TaskId.ToString());
+        }
+
         switch (signal.Kind)
         {
             case McpTaskSignalKind.Cancelled:
@@ -331,6 +402,7 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
                 break;
         }
 
+        _tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Ok);
         return Task.CompletedTask;
     }
 
@@ -368,14 +440,34 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
             return;
         }
 
-        _lastClaimFoundWork = false;
+        // Any claim covers a wake-up held meanwhile.
+        _wakeUpHeld = false;
+        _lastClaimFull = false;
+
+        // One connection for the claim and the follow-ups that follow it at once (CTL-054 b); closed
+        // when the chain ends, not kept while waiting.
         var connection = await _steps.ConnectAsync(stop).ConfigureAwait(false);
         await using (connection.ConfigureAwait(false))
         {
-            var claimed = await _steps
-                .ClaimAsync(connection, instanceId, tools, freeSlots, stop)
-                .ConfigureAwait(false);
-            _lastClaimFoundWork = claimed > 0;
+            while (true)
+            {
+                var limit = _steps.ClaimLimit(freeSlots);
+                _lastClaimStarted = _timeProvider.GetTimestamp();
+                var claimed = await _steps
+                    .ClaimAsync(connection, instanceId, tools, freeSlots, stop)
+                    .ConfigureAwait(false);
+
+                // Fewer than asked for: the queue was empty at that moment (CTL-054 b).
+                _lastClaimFull = claimed >= limit;
+                if (!_lastClaimFull
+                    || stop.IsCancellationRequested
+                    || _statistics.IsRequested
+                    || _state.IsBrokerUnreachable
+                    || !_steps.MayClaim(instanceId, out freeSlots))
+                {
+                    return;
+                }
+            }
         }
     }
 
@@ -406,6 +498,9 @@ internal sealed partial class BrokerCoordinator : IWorkCoordinator
         }
 
         _brokerFailingSince = null;
+
+        // A wake-up may have been lost during the outage: one claim follows (CTL-054 c).
+        _lastClaimFull = true;
         _state.SetBrokerUnreachable(null);
         LogBrokerBack();
         return true;

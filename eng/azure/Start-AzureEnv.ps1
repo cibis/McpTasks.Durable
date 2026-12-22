@@ -52,6 +52,10 @@ param(
     # Opt-in (CLD-068, CLD-069): the Service Bus namespace of the environment, with its data roles for you (and, with
     # hosting, the sample server's own namespace with the roles for the managed identity).
     [switch]$WithServiceBus,
+    # Opt-in (CLD-077, hosting only): Application Insights, an action group and the alert rules for the sample server.
+    # -AlertEmails are the receivers of the action group (your own addresses; none by default, nothing is mailed).
+    [switch]$WithMonitoring,
+    [string[]]$AlertEmails = @(),
     # Your object id, when Microsoft Graph cannot be read (az ad signed-in-user show --query id --output tsv). Not a secret.
     [string]$DataPrincipalId = '',
     [switch]$Yes,
@@ -68,6 +72,9 @@ $Location = Resolve-EnvLocation $Location
 [void](Get-EnvDatabaseNames -ProfileName $profileName -Databases $Databases)   # throws on too many
 if ($WithBoard -and $profileName -ne 'hosting') {
     throw "-WithBoard needs -Profile hosting (the board reads the task database 'app' that only the hosting profile creates). Nothing was created."
+}
+if ($WithMonitoring -and $profileName -ne 'hosting') {
+    throw "-WithMonitoring needs -Profile hosting (it monitors the sample server). Nothing was created."
 }
 # The image: an external one (-Image, no registry) or, for hosting without it, built in Azure into the run's registry.
 $buildImage = ($profileName -eq 'hosting' -and -not $Image)
@@ -86,7 +93,7 @@ if ($buildImage) { $Image = Get-EnvImageReference -LoginServer "$($names.Registr
 # 2. Prerequisites.
 if ($DryRun) { Write-Host '[dry-run] nothing is created and no az command is run; the commands below are what a real run does.' }
 Write-Host '== prerequisites'
-$pre = Test-EnvPrerequisites -ProfileName $profileName -Subscription $Subscription -DryRun:$DryRun -Registry:$buildImage -ServiceBus:$WithServiceBus
+$pre = Test-EnvPrerequisites -ProfileName $profileName -Subscription $Subscription -DryRun:$DryRun -Registry:$buildImage -ServiceBus:$WithServiceBus -Monitoring:$WithMonitoring
 foreach ($w in $pre.Warnings) { Write-Host "WARNING: $w" }
 if ($pre.Errors.Count -gt 0) {
     $pre.Errors | ForEach-Object { Write-Host "ERROR: $_" }
@@ -96,7 +103,8 @@ $account = $pre.Account
 # The test identity of the Service Bus data roles: you (CLD-068).
 $dataPrincipal = [pscustomobject]@{ Id = ''; Type = 'User' }
 if ($WithServiceBus) { $dataPrincipal = Get-EnvDataPrincipal -Account $account -Override $DataPrincipalId -DryRun:$DryRun }
-$svcArgs = @{ DeployServiceBus = [bool]$WithServiceBus; DataPrincipalId = $dataPrincipal.Id; DataPrincipalType = $dataPrincipal.Type }
+$svcArgs = @{ DeployServiceBus = [bool]$WithServiceBus; DataPrincipalId = $dataPrincipal.Id; DataPrincipalType = $dataPrincipal.Type
+    DeployMonitoring = [bool]$WithMonitoring; AlertEmails = @($AlertEmails) }
 if ($WithBoard) {
     $boardErrors = @(Test-BoardPrerequisites)
     foreach ($e in $boardErrors) { Write-Host "$(if ($DryRun) { 'WARNING' } else { 'ERROR' }): $e" }
@@ -125,6 +133,9 @@ if (Test-Path -LiteralPath $secretsPath) { Write-Host "NOTE: an older secrets fi
 Write-Host '== plan'
 Write-Host "Subscription: $($account.Name) ($($account.Id))"
 Format-EnvPlan -Plan $plan -Location $Location | ForEach-Object { Write-Host $_ }
+if ($WithMonitoring) {
+    Write-Host "  monitoring     : Application Insights on the group's Log Analytics workspace, an action group with $(@($AlertEmails | Where-Object { $_ }).Count) e-mail receiver(s), alert rules; usage priced, not in the estimate above (SETUP.md section 25)"
+}
 Write-Host "  secrets file   : $secretsPath"
 if ($WithBoard) {
     Write-Host "  runtime board  : a local process on http://127.0.0.1:$BoardPort reading database 'app' as the read-only user $($script:BoardUser) (no Azure resource; the cost estimate above does not change)"
@@ -221,6 +232,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'The sample server did not become ready.' }
             $baseUrl = [string][Environment]::GetEnvironmentVariable('MCPTASKS_AZURE_BASE_URL', 'Process')
             $doc['baseUrl'] = $baseUrl
+            # The sample server's own namespace exists only after the hosting deployment: the first one (step 1) returned ''.
+            if ($WithServiceBus) { $doc['serviceBus']['appNamespace'] = [string](Get-RunDeploymentOutputs $runId).appServiceBusNamespace.value }
             [void](Save-EnvSecrets -Path $secretsPath -Document $doc)
         }
         if ($WithBoard) {

@@ -21,6 +21,10 @@ internal static partial class Log
         Message = "This instance now receives the leader channel (session '{SessionId}' of {EntityPath}).")]
     internal static partial void LeaderSessionAcquired(ILogger logger, string sessionId, string entityPath);
 
+    [LoggerMessage(EventId = 6, EventName = "mcptasks.broker.wakeup_trailing_send_failed", Level = LogLevel.Warning,
+        Message = "A trailing wake-up for tool {ToolName} could not be sent; the next announcement sends at once.")]
+    internal static partial void TrailingWakeUpFailed(ILogger logger, string toolName, Exception exception);
+
     [LoggerMessage(EventId = 5, EventName = "mcptasks.broker.leader_session_released", Level = LogLevel.Information,
         Message = "This instance no longer receives the leader channel (session '{SessionId}' of {EntityPath}).")]
     internal static partial void LeaderSessionReleased(ILogger logger, string sessionId, string entityPath);

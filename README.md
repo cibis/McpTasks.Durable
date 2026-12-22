@@ -144,6 +144,11 @@ ingress, all sharing one Azure SQL database, which is the only point of coordina
 Service Bus (broker mode) carries only wake-ups and signals between the instances, never task data; the database
 stays the only shared state.
 
+Broker mode against polling mode (measured on Azure SQL with Service Bus): idle database load is about 75 to 80 % lower,
+a cancel or an answer reaching another instance takes tens of milliseconds instead of hundreds, and a sustained load
+with many instances and long tasks used about 37 % fewer statements. At high task rates (25 tasks/s and more, measured locally) the
+difference is small. Polling mode is simpler and needs no Service Bus. Details: [signal broker guide](docs/guides/signal-broker.md).
+
 ![The sample server on Azure Container Apps: two or more replicas behind one ingress, sharing one Azure SQL database, with an optional Azure Service Bus for signals](docs/images/azure-architecture.png)
 
 ## Packages
@@ -155,7 +160,7 @@ stays the only shared state.
 | `McpTasks.Durable.SqlServer` | SQL Server 2019+ / Azure SQL dialect, schema scripts, migration bundle. |
 | `McpTasks.Durable.AzureServiceBus` | Signal broker on Azure Service Bus: work wake-ups, signals between instances, leader channel. |
 | `McpTasks.Conformance` | xUnit conformance suite for any `IMcpTaskStore`, with Testcontainers fixtures. |
-| `McpTasks.Templates` | `dotnet new mcp-tasks-server`. **Not in 1.0.0-preview.2**: the template content is not written yet; it follows in a later preview. |
+| `McpTasks.Templates` | `dotnet new mcp-tasks-server`. **Not in 1.0.0**: the template content is not written yet; it follows in a later release. |
 
 ## Client contract (short version)
 
@@ -170,7 +175,7 @@ stays the only shared state.
 
 | Path | What |
 |---|---|
-| `src/` | The five packages of 1.0.0-preview.2 and the template package (not released yet). |
+| `src/` | The five packages of 1.0.0 and the template package (not released yet). |
 | `tests/` | Unit, provider and system (chaos + load) tests. Written from specs, not from source. |
 | `samples/`, `deploy/` | Sample servers (plain, authenticated), runtime board, Docker Compose, Azure (Bicep and scripts). |
 | `docs/` | Architecture, decisions, per-module specs, contracts. Start at [docs/README.md](docs/README.md). |

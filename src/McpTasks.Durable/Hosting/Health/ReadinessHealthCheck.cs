@@ -46,6 +46,6 @@ internal sealed class ReadinessHealthCheck(
 
         return DurableTasksHealthChecks.IsRecent(instance.DatabaseLastReachable, options.Value, time)
             ? null
-            : "The database has not answered recently.";
+            : "The database has not answered recently, or the signal broker is unreachable or not yet subscribed.";
     }
 }

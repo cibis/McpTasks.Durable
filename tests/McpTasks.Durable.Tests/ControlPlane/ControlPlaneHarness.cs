@@ -7,6 +7,7 @@ using McpTasks.Durable.Telemetry.Contracts;
 using McpTasks.Durable.Tests.Fakes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace McpTasks.Durable.Tests.ControlPlane;
@@ -35,11 +36,13 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
     /// </param>
     /// <param name="provider">Sets up the fake provider before anything is created from it.</param>
     /// <param name="broker">When given, the broker registered in DI: broker mode (HST-046).</param>
+    /// <param name="tracing">The tracing helpers; by default nobody listens.</param>
     public ControlPlaneHarness(
         Action<DurableTasksOptions>? configure = null,
         Func<CallLog, IMcpTaskTerminalCallback>? callback = null,
         Action<FakeStorageProvider>? provider = null,
-        Func<FakeTimeProvider, IMcpTaskSignalBroker>? broker = null)
+        Func<FakeTimeProvider, IMcpTaskSignalBroker>? broker = null,
+        IMcpTasksTracing? tracing = null)
     {
         Time = new FakeTimeProvider();
         Log = new CallLog(Time);
@@ -54,7 +57,9 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
         provider?.Invoke(Provider);
         Broker = broker?.Invoke(Time);
 
+        Logs = new FakeLoggerProvider();
         var services = new ServiceCollection();
+        services.AddLogging(logging => logging.AddProvider(Logs).SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace));
         if (Broker is not null)
         {
             services.AddSingleton(Broker);
@@ -78,6 +83,7 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
         services.AddSingleton<ISlotAccounting>(Slots);
         services.AddSingleton<IMcpTasksMetrics>(Metrics);
         services.AddSingleton<ITaskToolCatalog>(Catalog);
+        services.AddSingleton<IMcpTasksTracing>(tracing ?? new FakeTracing());
         if (callback is null)
         {
             services.AddSingleton<ITerminalNotifier>(Notifier);
@@ -95,6 +101,9 @@ internal sealed class ControlPlaneHarness : IAsyncDisposable
     }
 
     public FakeTimeProvider Time { get; }
+
+    /// <summary>Every log entry of the control plane.</summary>
+    public FakeLoggerProvider Logs { get; }
 
     public CallLog Log { get; }
 

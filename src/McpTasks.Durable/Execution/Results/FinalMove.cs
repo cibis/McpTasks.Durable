@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Diagnostics;
 using McpTasks.Durable.ControlPlane.Contracts;
 using McpTasks.Durable.Hosting.Contracts;
 using McpTasks.Durable.Storage.Contracts;
@@ -16,6 +17,7 @@ internal sealed partial class FinalMove(
     ITaskStorageProvider storage,
     IInstanceState instance,
     IMcpTasksMetrics metrics,
+    IMcpTasksTracing tracing,
     IOptions<DurableTasksOptions> options,
     TimeProvider timeProvider,
     ILogger<FinalMove> logger)
@@ -27,8 +29,21 @@ internal sealed partial class FinalMove(
     /// another writer.
     /// </param>
     /// <param name="cancellationToken">Stops the attempts.</param>
-    /// <remarks>EXE-005, EXE-033</remarks>
+    /// <remarks>EXE-005, EXE-033, TEL-014</remarks>
     public async Task<FinalMoveResult> RunAsync(
+        MoveRequest request,
+        Func<bool> tryClaim,
+        CancellationToken cancellationToken)
+    {
+        using var span = tracing.StartFinalMove(
+            request.TaskId.ToString(),
+            request.OwnerInstanceId!.Value.ToString());
+        var result = await RunAttemptsAsync(request, tryClaim, cancellationToken).ConfigureAwait(false);
+        Mark(span, result);
+        return result;
+    }
+
+    private async Task<FinalMoveResult> RunAttemptsAsync(
         MoveRequest request,
         Func<bool> tryClaim,
         CancellationToken cancellationToken)
@@ -92,21 +107,49 @@ internal sealed partial class FinalMove(
     /// <param name="request">The owner variant of the move.</param>
     /// <param name="tryClaim">As for <see cref="RunAsync"/>.</param>
     /// <param name="cancellationToken">Stops the attempt.</param>
-    /// <remarks>EXE-005, EXE-007, EXE-037</remarks>
+    /// <remarks>EXE-005, EXE-007, EXE-037, TEL-014</remarks>
     public async Task<FinalMoveResult> TryOnceAsync(
         MoveRequest request,
         Func<bool> tryClaim,
         CancellationToken cancellationToken)
     {
+        using var span = tracing.StartFinalMove(
+            request.TaskId.ToString(),
+            request.OwnerInstanceId!.Value.ToString());
+        FinalMoveResult result;
         try
         {
-            return await AttemptAsync(request, tryClaim, cancellationToken).ConfigureAwait(false);
+            result = await AttemptAsync(request, tryClaim, cancellationToken).ConfigureAwait(false);
         }
 #pragma warning disable CA1031 // The caller leaves the task to be ended as abandoned.
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {
-            return Fail(exception, request.TaskId);
+            result = Fail(exception, request.TaskId);
+        }
+
+        Mark(span, result);
+        return result;
+    }
+
+    // A lost move is no_effect, a move that could not be made is an infrastructure failure (TEL-014,
+    // TEL-016); a move left to another writer says nothing.
+    private void Mark(Activity? span, FinalMoveResult result)
+    {
+        switch (result)
+        {
+            case FinalMoveResult.Moved:
+                tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Ok);
+                break;
+            case FinalMoveResult.EndedElsewhere:
+                tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
+                break;
+            case FinalMoveResult.GivenUp:
+            case FinalMoveResult.Failed:
+                tracing.SetInfrastructureFailure(span);
+                break;
+            case FinalMoveResult.NotClaimed:
+                break;
         }
     }
 

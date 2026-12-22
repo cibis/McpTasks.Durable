@@ -56,7 +56,8 @@ internal static class Calls
     public const string TerminalCallback = "Callback.OnTaskEndedAsync";
     public const string Enqueue = "EnqueueAsync";
     public const string WriteAnswer = "WriteAnswerAsync";
-    public const string CountQueued = "Statements.CountQueuedTasksAsync";
+    public const string RequeueTask = "Statements.RequeueTaskAsync";
+    public const string CountQueued ="Statements.CountQueuedTasksAsync";
     public const string ReaderGet = "Reader.GetAsync";
     public const string StatisticsSource = "Source.TryGetLatest";
     public const string ResolveOwner = "Resolver.ResolveOwnerAsync";
@@ -73,6 +74,7 @@ internal static class Calls
     public const string ReadUnfinishedTasks = "ReadUnfinishedTasksAsync";
     public const string ReadUnfinishedTask = "ReadUnfinishedTaskAsync";
     public const string ReadEarliestDeleteAfter = "ReadEarliestDeleteAfterAsync";
+    public const string ReadStaleQueuedTools = "ReadStaleQueuedToolsAsync";
 }
 
 /// <summary>The ordered record of calls on a set of fakes. Safe to use from any thread.</summary>

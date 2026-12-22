@@ -4,6 +4,45 @@ All notable changes to the published packages are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the packages use
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.0.0] - 2026-12-21
+
+### Added
+- Traces: one `ActivitySource`, `McpTasks`, with spans for calls, task reads, updates and cancels, claims, task
+  execution and its final move, and broker signals (TEL-010, TEL-013 to TEL-017). Spans carry no payloads or user
+  identity.
+- Options `WriteRateLimitPerSecond`, `WriteRateLimitBurst`, `MaxArgumentsBytes` and `MaxAnswerBytes`
+  (HST-051, HST-052).
+- Sample server: optional export of metrics and traces to an OTLP endpoint or Azure Monitor, off unless
+  configured (REF-041); guide `docs/guides/monitoring.md`.
+
+### Changed
+- Broker mode sends far fewer Service Bus messages: wake-ups are limited per tool (one at once, then one for every 500 ms or every 16 announced tasks) and leader messages are collected for 500 ms into one message that lists up to 100 signals (SBR-013 to SBR-017). Upgrade all instances together: an older instance cannot read the merged leader message.
+- Broker mode: an instance that has tasks of its own polls the database every 30 s and acts on the result, so a
+  cancel or an answer whose signal was lost is found within about 35 s (CTL-071).
+- A claimed task that its instance never started is returned to the queue instead of failed; a task whose tool ran
+  but whose end could not be stored still fails (EXE-039 to EXE-041, STO-060).
+- Broker mode: after the broker answers again following an outage, an instance claims queued work at once instead
+  of waiting for the next wake-up or the leader's 30-minute safety scan (CTL-054).
+- Broker mode: fewer database statements per task under steady load. The leader reads the tools that have a task
+  queued for 30 s or more once every 10 s instead of reading each queued task (CTL-063, STO-061); a claim after a
+  wake-up is spaced at least 500 ms after the last claim and follows up at once only after a full claim; a claim and
+  its follow-ups use one connection (CTL-054). A lost wake-up is found 30 to 40 s after the task was queued.
+- The readiness text names the signal broker as a possible cause of an unready instance (HST-021).
+- Guides: progress and status messages in getting started, a guide for tools that ask the user a question, a
+  provider-neutral guide for server wiring, and the queue settings of the signal broker.
+- Release pipeline: a stable version (1.0.0) is accepted as well as a preview (CLD-030, CLD-033).
+
+### Security
+- `tasks/update` and `tasks/cancel` are rate limited per owner; `tasks/update` writes only answers that name an
+  outstanding input request; stored tool arguments and answers have size limits; an owner identity longer than
+  400 characters is refused cleanly.
+
+### Not in this release
+
+The `dotnet new` template package. Kubernetes is not supported. See `docs/known-issues.md`.
+
 ## [1.0.0-preview.2] - 2026-12-13
 
 Five packages: the four of 1.0.0-preview.1 plus `McpTasks.Durable.AzureServiceBus`.

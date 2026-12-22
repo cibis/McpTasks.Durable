@@ -82,6 +82,48 @@ internal static partial class ProtocolLog
         Message = "Queued task {TaskId} could not be reported to the leader through the broker; the leader's safety scan finds it.")]
     public static partial void LeaderNotTold(this ILogger logger, Guid taskId, Exception exception);
 
+    /// <remarks>PRO-083</remarks>
+    [LoggerMessage(
+        EventId = 11,
+        Level = LogLevel.Warning,
+        Message = "A request was refused: the owner's issuer or subject is longer than 400 characters.")]
+    public static partial void OwnerTooLong(this ILogger logger);
+
+    /// <remarks>PRO-078</remarks>
+    [LoggerMessage(
+        EventId = 12,
+        Level = LogLevel.Warning,
+        Message = "A {Method} request was refused: the owner is above the write rate limit.")]
+    public static partial void WriteRateLimited(this ILogger logger, string method);
+
+    /// <remarks>PRO-080</remarks>
+    [LoggerMessage(
+        EventId = 13,
+        Level = LogLevel.Warning,
+        Message = "A tools/call was refused: its arguments are larger than MaxArgumentsBytes.")]
+    public static partial void ArgumentsTooLarge(this ILogger logger);
+
+    /// <remarks>PRO-081</remarks>
+    [LoggerMessage(
+        EventId = 14,
+        Level = LogLevel.Warning,
+        Message = "A tasks/update was refused: an answer is larger than MaxAnswerBytes.")]
+    public static partial void AnswerTooLarge(this ILogger logger);
+
+    /// <remarks>PRO-079</remarks>
+    [LoggerMessage(
+        EventId = 16,
+        Level = LogLevel.Warning,
+        Message = "A tasks/update was refused: it carries more answer keys than allowed.")]
+    public static partial void TooManyAnswerKeys(this ILogger logger);
+
+    /// <remarks>PRO-082</remarks>
+    [LoggerMessage(
+        EventId = 15,
+        Level = LogLevel.Warning,
+        Message = "A request was refused with status 413: its body is larger than the {Limit} bytes the server reads.")]
+    public static partial void BodyTooLarge(this ILogger logger, long limit);
+
     /// <remarks>PRO-075</remarks>
     [LoggerMessage(
         EventId = 9,

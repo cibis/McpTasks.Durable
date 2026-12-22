@@ -94,6 +94,8 @@ dotnet run
 | `Sample__InstanceName` | `CONTAINER_APP_REPLICA_NAME` if set (Azure Container Apps), else the machine (container host) name | The name in logs, tool results and the `name` label. Compose sets `app1`, `app2` explicitly. |
 | `Sample__TrustOwnerHeader` | `false` | See **Callers**. |
 | `Sample__ExposeMetrics` | `false` | Serves `/sample/metrics`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (off) | Optional (REF-041). When set, exports the library's metrics and traces over OTLP (e.g. `http://localhost:4317`); the other standard `OTEL_EXPORTER_OTLP_*` variables apply. See `docs/guides/monitoring.md`. |
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` | unset (off) | Optional (REF-041). When set, exports the same metrics and traces to Azure Monitor / Application Insights. |
 | `Sample__DataProtectionApplicationName` | `mcp-tasks-sample` | Must be equal on all instances. |
 | `Sample__DataProtection__KeyVaultKeyId` | unset | Optional. The full Azure Key Vault key identifier, `https://<vault>.vault.azure.net/keys/<name>` with or without `/<version>`. When set, the key ring is wrapped with that key, for serving and for `migrate`. Not an absolute `https` URI with a `/keys/<name>` path: the start (and `migrate`) fails and names the setting. |
 | `Sample__DataProtection__ManagedIdentityClientId` | unset | Optional. Client id of a user-assigned managed identity. Blank: `DefaultAzureCredential` with its default chain. |
@@ -121,6 +123,16 @@ The sample has **no authentication**.
 A task is visible only to its owner, on every instance. The `tasks/get` rate limit (5/s, burst 20)
 is per owner and instance: a test that polls many tasks uses several owners or raises
 `Tasks__GetRateLimitPerSecond` and `Tasks__GetRateLimitBurst`.
+
+`tasks/update` and `tasks/cancel` are rate limited per owner and instance in the same way, and the size
+of what a client sends is bounded. A larger body is refused:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Tasks__WriteRateLimitPerSecond` | 5 | Update and cancel calls per second per owner (like get). |
+| `Tasks__WriteRateLimitBurst` | 20 | Burst of update and cancel calls per owner. |
+| `Tasks__MaxArgumentsBytes` | 1 MiB | Largest accepted size of the stored tool arguments of a task. |
+| `Tasks__MaxAnswerBytes` | 256 KiB | Largest accepted size of one answer to an input request. |
 
 ## Browser clients
 
