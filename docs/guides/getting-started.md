@@ -7,8 +7,8 @@ code below is the trial setup: no authentication, no encryption of stored reques
 ## Install
 
 ```bash
-dotnet add package McpTasks.Durable --prerelease
-dotnet add package McpTasks.Durable.PostgreSql --prerelease   # or McpTasks.Durable.SqlServer
+dotnet add package McpTasks.Durable
+dotnet add package McpTasks.Durable.PostgreSql   # or McpTasks.Durable.SqlServer
 ```
 
 The broker is a separate package: `McpTasks.Durable.AzureServiceBus` (optional with PostgreSQL and

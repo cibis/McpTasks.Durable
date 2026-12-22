@@ -1,5 +1,9 @@
 # McpTasks.Durable
 
+[![NuGet](https://img.shields.io/nuget/v/McpTasks.Durable?label=nuget)](https://www.nuget.org/packages/McpTasks.Durable)
+[![CI](https://github.com/cibis/McpTasks.Durable/actions/workflows/pr.yml/badge.svg)](https://github.com/cibis/McpTasks.Durable/actions/workflows/pr.yml)
+[![License: MIT](https://img.shields.io/github/license/cibis/McpTasks.Durable)](LICENSE)
+
 Durable [MCP Tasks](https://modelcontextprotocol.io) for .NET. A queue in your database
 (PostgreSQL or SQL Server) that every instance claims from, crash detection
 that fails lost work quickly and clearly, and cross-instance cancellation. The database is the only
@@ -89,6 +93,23 @@ dotnet build
 powershell -File eng/test-fast.ps1   # about 9 minutes, needs Docker
 ```
 
+### Optional: the runtime board
+
+A live local web page showing the instances and the tasks running on each (state, lease, progress
+messages, queue, recent outcomes, events), for PostgreSQL and for SQL Server / Azure SQL. Local only: no
+authentication, read-only database login, bound to `127.0.0.1`. Start it with the Compose profile
+`board-postgres` or `board-sqlserver` ([how](deploy/compose/README.md#runtime-board-optional-ref-014)),
+add `-WithBoard` to the Inspector scripts (all local modes), or use `Start-AzureEnv.ps1 -WithBoard` /
+`eng/azure/Show-AzureBoard.ps1` for an Azure environment, and open <http://127.0.0.1:18090>:
+
+```powershell
+.\Start-InspectorEnv.ps1 -Mode auto -Sessions 2 -Instances 3 -WithBoard
+```
+
+![Runtime board: three instances share 50 tasks; app1 is killed, its 33 tasks fail fast, and new tasks run on app2 and app3](docs/images/demo.gif)
+
+*Demo with the lease set to 30 s (the default is 90 s). The GIF is a few frames taken over about 80 s, not live video.*
+
 ### Optional: see it work in the MCP Inspector
 
 `eng/inspector-e2e` is an optional end-to-end test that is not part of the build. It starts three
@@ -107,21 +128,6 @@ cd eng\inspector-e2e
 ![Two tasks running with live progress, one per Inspector client](docs/images/inspector-e2e-tasks-running.png)
 
 ![The server asks the client a question while the task waits](docs/images/inspector-e2e-question-dialog.png)
-
-### Optional: the runtime board
-
-A live local web page showing the instances and the tasks running on each (state, lease, progress
-messages, queue, recent outcomes, events), for PostgreSQL and for SQL Server / Azure SQL. Local only: no
-authentication, read-only database login, bound to `127.0.0.1`. Start it with the Compose profile
-`board-postgres` or `board-sqlserver` ([how](deploy/compose/README.md#runtime-board-optional-ref-014)),
-add `-WithBoard` to the Inspector scripts (all local modes), or use `Start-AzureEnv.ps1 -WithBoard` /
-`eng/azure/Show-AzureBoard.ps1` for an Azure environment, and open <http://127.0.0.1:18090>:
-
-```powershell
-.\Start-InspectorEnv.ps1 -Mode auto -Sessions 2 -Instances 3 -WithBoard
-```
-
-![A burst of 400 tasks: the queue strip fills while every instance runs 50](docs/images/runtime-board-queue.png)
 
 ### Optional: tests in Azure
 
