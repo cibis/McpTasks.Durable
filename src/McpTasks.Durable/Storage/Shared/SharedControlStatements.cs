@@ -13,7 +13,7 @@ namespace McpTasks.Durable.Storage.Shared;
 /// </summary>
 /// <remarks>
 /// STO-031, STO-040, STO-041, STO-042, STO-043, STO-044, STO-045, STO-046, STO-048, STO-049,
-/// STO-056, STO-057, STO-058, STO-059
+/// STO-056, STO-057, STO-058, STO-059, STO-061
 /// </remarks>
 internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IControlStatements
 {
@@ -25,6 +25,9 @@ internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IC
 
     // STO-057.
     private const int _maxUnfinishedBatch = 1000;
+
+    // STO-061.
+    private const int _maxStaleAgeSeconds = 3600;
 
     private const string _markDead =
         """
@@ -95,6 +98,18 @@ internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IC
         SELECT task_id, tool_name, status, expires_at
         FROM mcptasks.active_tasks
         WHERE task_id = @task_id
+        """;
+
+    // The one-row derived table gives the database's now and the join keeps it when nothing matches
+    // (tool_name is then NULL). The age test is inside the join, against that same now, with the
+    // literal status of the claim index so that the filtered index applies.
+    private readonly string _readStaleQueuedTools =
+        $"""
+        SELECT DISTINCT n.db_now, t.tool_name
+        FROM (SELECT {storage.UtcNowSql} AS db_now) AS n
+        LEFT JOIN mcptasks.active_tasks AS t
+            ON t.status = 'queued' AND t.queued_at <= {storage.SubtractSecondsSql("n.db_now", "@min_age_seconds")}
+        ORDER BY t.tool_name
         """;
 
     // MIN follows the delete_after index.
@@ -265,6 +280,43 @@ internal sealed class SharedControlStatements(ITaskStorageProvider storage) : IC
                 return await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false)
                     ? ReadUnfinishedTask(reader, 0)
                     : null;
+            }
+        }
+    }
+
+    public async Task<StaleQueuedTools> ReadStaleQueuedToolsAsync(
+        DbConnection connection,
+        TimeSpan minAge,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(minAge, TimeSpan.FromSeconds(1));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(minAge, TimeSpan.FromSeconds(_maxStaleAgeSeconds));
+        if (minAge.Ticks % TimeSpan.TicksPerSecond != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(minAge), minAge, "The age must be whole seconds.");
+        }
+
+        var command = CreateCommand(connection, _readStaleQueuedTools);
+        await using (command.ConfigureAwait(false))
+        {
+            Add(command, "@min_age_seconds", DbType.Int32, (int)minAge.TotalSeconds);
+            cancellationToken.ThrowIfCancellationRequested();
+            var reader = await command.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (reader.ConfigureAwait(false))
+            {
+                var names = new List<string>();
+                DateTimeOffset? now = null;
+                while (await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    now ??= ReadUtc(reader, 0);
+                    if (!reader.IsDBNull(1))
+                    {
+                        names.Add(reader.GetString(1));
+                    }
+                }
+
+                return new StaleQueuedTools(
+                    names, now ?? throw new InvalidOperationException("The read returned no row."));
             }
         }
     }

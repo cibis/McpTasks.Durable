@@ -101,6 +101,42 @@ internal sealed class BrokerHarness : IAsyncDisposable
         return null;
     }
 
+    /// <summary>
+    /// Takes the work-queue messages with this subject with the tests' client until <paramref name="expected"/> came
+    /// and one more round (about 5 s) brought no further one, or until the deadline; returns what came.
+    /// </summary>
+    public Task<List<ServiceBusReceivedMessage>> CollectRawWorkAsync(string subject, int expected, int seconds = 45) =>
+        CollectRawWorkAsync([subject], expected, seconds);
+
+    /// <summary>As above for several subjects together (what is taken from the queue and does not match is lost).</summary>
+    public async Task<List<ServiceBusReceivedMessage>> CollectRawWorkAsync(IReadOnlyCollection<string> subjects, int expected, int seconds = 45)
+    {
+        var found = new List<ServiceBusReceivedMessage>();
+        await using var receiver = Client.CreateReceiver(
+            WorkQueue, new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });
+        var clock = Stopwatch.StartNew();
+        var quietRounds = 0;
+        while (clock.Elapsed < TimeSpan.FromSeconds(seconds))
+        {
+            var before = found.Count;
+            foreach (var message in await receiver.ReceiveMessagesAsync(100, TimeSpan.FromSeconds(2), Token))
+            {
+                if (message.Subject is { } subject && subjects.Contains(subject))
+                {
+                    found.Add(message);
+                }
+            }
+
+            quietRounds = found.Count == before ? quietRounds + 1 : 0;
+            if (found.Count >= expected && quietRounds >= 2)
+            {
+                break;
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>Takes wake-ups through the broker until one names this tool; null when none came.</summary>
     public async Task<McpTaskWork?> ReceiveWorkForAsync(string tool)
     {

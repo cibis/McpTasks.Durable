@@ -30,6 +30,14 @@ internal sealed class Refusals(IMcpTasksMetrics metrics, AdmissionEstimate estim
             retryAfterSeconds,
             "Too many tasks/get requests. Retry later.");
 
+    /// <summary>A <c>tasks/update</c> or <c>tasks/cancel</c> above the owner's rate.</summary>
+    /// <remarks>PRO-078</remarks>
+    public McpProtocolException WriteRateLimited(int retryAfterSeconds) =>
+        Create(
+            CallRejectionReason.RateLimited,
+            retryAfterSeconds,
+            "Too many tasks/update and tasks/cancel requests. Retry later.");
+
     private static string Wire(CallRejectionReason reason) => reason switch
     {
         CallRejectionReason.OwnerQueueFull => "owner_queue_full",

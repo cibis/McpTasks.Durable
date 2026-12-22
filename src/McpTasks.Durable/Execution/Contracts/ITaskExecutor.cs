@@ -31,19 +31,21 @@ internal interface ITaskExecutor
     /// <summary>
     /// Ends a task that the database shows as claimed by this instance and that this instance is not
     /// running: its claim reply was lost, its <see cref="Start"/> threw or was never called, or
-    /// Execution could not store its end. Starts the owner move to failed /
-    /// <see cref="TaskTerminalReason.ToolError"/> with no result and returns without waiting; it
-    /// never blocks and does no I/O on the calling thread. The move is retried, counted and followed
-    /// by the terminal callback like any other final move; if it does not succeed, a later call
-    /// starts it again. Does nothing for a task this instance runs.
+    /// Execution could not store its end. If its tool never started here, returns it to the queue
+    /// (once; a failed requeue is logged and a later call asks again). If its tool started here and
+    /// its end was not stored, starts the owner move to failed /
+    /// <see cref="TaskTerminalReason.ToolError"/> with no result, retried, counted and followed by
+    /// the terminal callback like any other final move; if it does not succeed, a later call starts
+    /// it again. Returns without waiting; it never blocks and does no I/O on the calling thread. Does
+    /// nothing for a task this instance runs.
     /// </summary>
     /// <param name="taskId">The task.</param>
     /// <param name="instanceId">
     /// The registration under which the database showed the task, the owner the move is fenced by.
     /// </param>
     /// <returns>
-    /// <see langword="true"/> if this call started the move, which can still find the task already
-    /// ended. <see langword="false"/> if the task is running here, such a move of it is under way,
+    /// <see langword="true"/> if this call started the move or requeue, which can still find the task
+    /// already ended or moved. <see langword="false"/> if the task is running here, such a move of it is under way,
     /// the instance is fenced or <paramref name="instanceId"/> is not its current one, or
     /// <see cref="CancelAndFailAllAsync"/> has been called.
     /// </returns>
@@ -54,7 +56,7 @@ internal interface ITaskExecutor
     /// during that read is no longer running here; the caller avoids a needless move for it by taking
     /// the registry snapshot before the read and calling only for tasks absent from that snapshot.
     /// </para>
-    /// <para>EXE-005, EXE-007, EXE-039</para>
+    /// <para>EXE-005, EXE-007, EXE-039, EXE-040, EXE-041</para>
     /// </remarks>
     public bool TryFailAbandoned(Guid taskId, Guid instanceId);
 

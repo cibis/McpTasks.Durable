@@ -12,7 +12,8 @@ dotnet add package McpTasks.Durable.PostgreSql --prerelease   # or McpTasks.Dura
 ```
 
 The broker is a separate package: `McpTasks.Durable.AzureServiceBus` (optional with PostgreSQL and
-SQL Server: `signal-broker.md`).
+SQL Server). To choose between polling and the broker, read "When broker mode is worth it" in
+[`signal-broker.md`](signal-broker.md#when-broker-mode-is-worth-it).
 
 ## A tool
 
@@ -24,14 +25,28 @@ instance can claim and run it. A tool honours its `CancellationToken`, because c
 public class ReportTools
 {
     [McpServerTool(Name = "build_report")]
-    public async Task<string> BuildReportAsync(int pages, CancellationToken cancellationToken)
+    public async Task<string> BuildReportAsync(
+        int pages, IProgress<ProgressNotificationValue> progress, CancellationToken cancellationToken)
     {
         for (var i = 1; i <= pages; i++)
+        {
             await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);   // your real work
+            progress.Report(new ProgressNotificationValue
+            {
+                Progress = i,
+                Total = pages,
+                Message = $"page {i} of {pages}",
+            });
+        }
         return $"report with {pages} pages";
     }
 }
 ```
+
+A progress notification with a `Message` becomes the task's status message, which `tasks/get` returns
+while the task runs (PRO-055). Status messages are stored on a change of state and otherwise at most once
+per `StatusMessageInterval` (15 seconds by default, an option of `DurableTasksOptions`), and the latest
+value wins: a client may see fewer values than the tool sent.
 
 ## Registration
 
@@ -161,5 +176,6 @@ one, which fails that task with a clear message. Plan the change as a deployment
   [deploy/compose/README.md](../../deploy/compose/README.md).
 - The sample server and its tools: [samples/McpTasks.Sample.Server/README.md](../../samples/McpTasks.Sample.Server/README.md).
 - A server that verifies bearer tokens: [authentication guide](authentication.md).
+- A tool that asks the user a question: [input-requests.md](input-requests.md).
 - The databases: [PostgreSQL](postgresql.md), [SQL Server](sqlserver.md).
 - Encryption of stored requests: [Data Protection](data-protection.md).

@@ -24,5 +24,5 @@ Implements the shared (non-dialect) SQL statements, the read path and the finish
 - Nothing provider-specific outside provider packages (STO-031).
 
 ## Layout
-`Contracts/` · `Shared/` shared statements · `Read/` reader + finished-task cache ·
-`Connections/` plane factory over the provider.
+`Contracts/` · `Shared/` shared statements · `Read/` reader + finished-task cache. Connection factories per plane are the provider's
+(`ITaskStorageProvider`).

@@ -44,8 +44,8 @@ public sealed class BrokerCoordinatorTests
         await plane.AdvanceAsync(ControlPlaneHarness.Step);
     }
 
-    private static ClaimResult OneTask() =>
-        new(true, [new ClaimedTask(Guid.NewGuid(), new byte[] { 1 }, "echo", "1")]);
+    private static ClaimResult Tasks(int count) =>
+        new(true, [.. Enumerable.Range(0, count).Select(i => new ClaimedTask(Guid.NewGuid(), new byte[] { 1 }, "echo", "1"))]);
 
     private static QueueStatistics Queued(long depth, TimeSpan? oldest = null) =>
         new(depth, depth > 0 ? oldest ?? TimeSpan.FromSeconds(1) : null, 10, 10, DateTimeOffset.UnixEpoch);
@@ -435,19 +435,21 @@ public sealed class BrokerCoordinatorTests
 
     [Fact(Timeout = _timeout)]
     [Trait("Req", "CTL-054")]
-    public async Task Claim_LastClaimReturnedTasks_ClaimsAgainAtOnce()
+    public async Task Claim_LastClaimReturnedAsManyTasksAsAsked_ClaimsAgainAtOnceUntilOneReturnsFewer()
     {
         var claims = 0;
         await using var plane = NewPlane();
-        plane.Provider.OnClaim = _ => Interlocked.Increment(ref claims) <= 3 ? OneTask() : new ClaimResult(true, []);
+        plane.Provider.OnClaim = max => Interlocked.Increment(ref claims) <= 3 ? Tasks(max) : new ClaimResult(true, []);
         await plane.StartActiveAsync();
 
         await WakeAsync(plane);
         await plane.RunUntilAsync(() => Volatile.Read(ref claims) >= 4, TimeSpan.FromSeconds(2), "four claims");
 
         var calls = plane.Log.Of(Calls.Claim);
-        Assert.True(plane.Between(calls[0].At, calls[3].At) <= TimeSpan.FromSeconds(1.5));
-        Assert.Equal(3, plane.Log.Count(Calls.Start));
+        Assert.Equal(calls[0].At, calls[3].At);
+        Assert.Equal(48, plane.Log.Count(Calls.Start));
+        await plane.RunForAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(4, plane.Log.Count(Calls.Claim));
     }
 
     [Fact(Timeout = _timeout)]
@@ -598,7 +600,11 @@ public sealed class BrokerCoordinatorTests
         await using var plane = NewPlane();
         plane.Provider.OnStatistics = () => Queued(3);
         await StartPolledAsync(plane);
-        plane.Registry.Add(Guid.NewGuid());
+        var running = Guid.NewGuid();
+        plane.Registry.Add(running);
+
+        // The periodic check of CTL-071 runs during the outage: the database still shows the task as ours.
+        plane.Provider.OnPoll = _ => [new InstancePollRow(running, null)];
         await plane.RunForAsync(TimeSpan.FromSeconds(3));
 
         plane.InMemoryBroker.Outage = true;

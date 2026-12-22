@@ -14,6 +14,7 @@ internal sealed class TaskExecution(
     private readonly TaskCompletionSource _settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _timeoutSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _moveOwner;
+    private bool _moveStored;
 
     public ClaimedTask Claimed { get; } = claimed;
 
@@ -39,6 +40,16 @@ internal sealed class TaskExecution(
 
     /// <summary>The drain-deadline end may still write for the task, so its entry stays (EXE-002).</summary>
     public bool IsDrainPending { get; set; }
+
+    /// <summary>
+    /// A final move of this run was stored, or found the task ended elsewhere (EXE-040). Set before the
+    /// run's entry is forgotten.
+    /// </summary>
+    public bool IsMoveStored
+    {
+        get => Volatile.Read(ref _moveStored);
+        set => Volatile.Write(ref _moveStored, value);
+    }
 
     /// <summary>The input timeout claimed the final move.</summary>
     public bool IsTimedOut => (MoveOwner)Volatile.Read(ref _moveOwner) == MoveOwner.InputTimeout;

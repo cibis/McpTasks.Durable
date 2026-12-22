@@ -102,6 +102,8 @@ internal sealed class ProtocolHarness : IAsyncDisposable
         collection.AddSingleton<IAdmissionStatisticsSource>(Statistics);
         collection.AddSingleton<IInstanceState>(State);
         collection.AddSingleton<IMcpTasksMetrics>(Metrics);
+        // Nobody listens by default; a test that records spans registers its own after this (last wins).
+        collection.AddSingleton<IMcpTasksTracing>(new FakeTracing());
         collection.AddSingleton<IMcpTaskOwnerResolver>(Owners);
         collection.AddSingleton<ITaskExecutor>(Executor);
         collection.AddSingleton<ICancellationRegistry>(Registry);

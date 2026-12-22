@@ -139,6 +139,24 @@ internal interface IControlStatements
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// The distinct tool names of the active tasks whose status is queued and whose <c>queued_at</c>
+    /// is at least <paramref name="minAge"/> before now on the database clock, in a stable order,
+    /// and the database's now at the read. No task row and no task id are returned; no match gives
+    /// an empty list. Takes no lock and writes nothing. Plane: <see cref="ConnectionPlane.Leader"/>.
+    /// </summary>
+    /// <param name="connection">An open leader connection, which the caller keeps.</param>
+    /// <param name="minAge">The least time queued: whole seconds, 1 to 3 600.</param>
+    /// <param name="cancellationToken">Checked before the statement is sent.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The age is not a whole number of seconds from 1 to 3 600.
+    /// </exception>
+    /// <remarks>STO-016, STO-049, STO-061</remarks>
+    public Task<StaleQueuedTools> ReadStaleQueuedToolsAsync(
+        DbConnection connection,
+        TimeSpan minAge,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// The earliest <c>delete_after</c> of the finished tasks, past or future; null when there is
     /// none. Carries the database's now at the read. Takes no lock and writes nothing. Plane:
     /// <see cref="ConnectionPlane.Leader"/>.

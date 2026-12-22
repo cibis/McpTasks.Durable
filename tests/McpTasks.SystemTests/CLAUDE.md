@@ -20,7 +20,8 @@ talk MCP over HTTP. They reference no library project. Overview: `README.md` in 
   to `repo` (matrix) or `telemetry` (missing metric).
 
 ## Layout
-`Chaos/` · `Load/` · `Infrastructure/` deployment drivers, Toxiproxy, MCP client · `Unit/` driver unit tests.
+`Chaos/` (CH-03, CH-04, CH-06, CH-15) · `Load/` (LT-L2, LT-L3) · `Infrastructure/` deployment drivers, Toxiproxy, MCP client ·
+`Unit/` harness unit tests (`AzureDriverTests`, `BacklogReadRateTests`, `ScenarioLimitsTests`).
 
 ## Targets: Compose (default) and Azure
 `Deployment` is the driver contract (start, stop, kill, pause, instance list, database rows, logs on Compose).
@@ -79,7 +80,7 @@ up to 8 minutes (old replicas drain for the 330 s grace period; two live replica
 | CH-06 outage 30/60 s | `DatabaseOutage`, `ReplicaMetrics` (firewall rule does not cut open sessions, `az sql db failover` lasts seconds; no per-replica `/sample/metrics` through the ingress), `ServerLogs` | Toggle the SQL firewall rule plus session kill, or a failover held longer; per-replica metrics (exporter or a query per replica); criteria judged from database rows |
 | LT-L2 saturation | `DatabaseCpuLimit`, `DatabaseLoad`, `ReplicaMetrics` | A lower DTU tier for the run, a load-client job competing inside the region, per-replica metrics |
 | CH-15 | none: judged from the database; the runs of the tool body are reported as not checked | none |
-| every scenario, PostgreSQL rows | Azure runs SQL Server only | none (plan: strictly PostgreSQL tests stay local) |
+| every scenario, PostgreSQL rows | Azure runs SQL Server only | none (PostgreSQL rows run locally only) |
 
 Runs on Azure when the variables are set: LT-L3 and CH-15 (SQL Server rows).
 Pass criteria are not changed for Azure; the tests are scaled down to the S1 database (90 concurrent requests), the
@@ -90,10 +91,9 @@ tier is not raised. The target provides the numbers (`SystemTarget.Limits`, `Inf
 - LT-L3's rate limit is per owner per instance (PRO-011) and both addresses are one ingress URL on Azure, so the
   accepted-polls allowance is multiplied by the replica count (`RateLimitFactor`: Compose 1, Azure 2); the factor is
   printed. The backlog seed and the slots come from the target: Compose 18 000 and 10 slots per
-  instance; Azure 15 000 (the cap) and 6 slots (`BacklogSeed`, `BacklogSlots`). Drain is about 0.37 tasks/s per slot
-  (2 instances x 6 = 4.4/s) over 300 s seeding + 120 s warm-up + 300 s window = 720 s: 3 200 drained, 11 800 left,
-  margin 1 800 over 10 000 (10 slots would leave 9 700). The report shows the measured drain and a note on Azure.
-  Seeding callers 16 on Azure (32 on Compose).
+  instance; Azure 15 000 (the cap) and 6 slots (`BacklogSeed`, `BacklogSlots`), so that at least 10 000 tasks stay
+  queued at the end of the window (arithmetic in `ScenarioLimits.Azure`). The report shows the measured drain and a
+  note on Azure. Seeding callers: 16 on Azure, 32 on Compose.
   Only the first 10 000 seeded tasks have a polling client (`PollingClientCount`, one per task, spread over 200 owners);
   the rest is margin nobody polls (15 000 clients at about 30 s are about 500/s by construction). The read-rate check is the mean
   over the window (compliant reads plus the aggressive client's accepted reads, below 500/s; window from 120 s after the
@@ -107,7 +107,7 @@ tier is not raised. The target provides the numbers (`SystemTarget.Limits`, `Inf
   6 instances, 6000 tasks).
 
 ### Unit tests of the driver
-`Unit/AzureDriverTests.cs`: exact `az` argument lines, target selection, skip reasons, no secret in a command line,
+`Unit/AzureDriverTests.cs` (the other `Unit/` classes follow the same tagging): exact `az` argument lines, target selection, skip reasons, no secret in a command line,
 log line or error. Tag `Category=Unit` (not `System`), `Req=CLD-025`. They need no Docker or Azure:
 `dotnet test --project tests/McpTasks.SystemTests --filter-trait "Category=Unit"`. The `Category=Unit` tests of this
 project run in `eng/test-fast.ps1` (step "system-test harness unit tests"); the scenarios do not.

@@ -13,8 +13,8 @@ Wire shapes are those of the MCP tasks specification of 2026-07-28 as the SDK pr
 |---|---|---|
 | `tools/call` | `CreateTaskResult`, `resultType: task`; never the tool result. The task is stored before the reply. | PRO-001, PRO-019 |
 | `tasks/get` | the task: common fields plus the fields of its status | PRO-020…026 |
-| `tasks/update` | empty acknowledgement; an error for an answer that does not fit its request | PRO-030…034 |
-| `tasks/cancel` | empty acknowledgement, not the task | PRO-040…042 |
+| `tasks/update` | empty acknowledgement; an error for an answer that does not fit its request or is too large, or more than 32 answer keys; keys that are no input request are ignored | PRO-030…034, PRO-079, PRO-081 |
+| `tasks/cancel` | empty acknowledgement, not the task | PRO-040…044 |
 | `subscriptions/listen` | the SDK's; it grants no task notifications (none are sent). Asking for them without declaring the extension is an error. | PRO-070 |
 | `server/discover` | the SDK's: lists revision 2026-07-28 and advertises the extension in `capabilities.extensions` | PRO-062 |
 
@@ -140,6 +140,12 @@ finding out on its next poll (PRO-072…075). Replies are as above, except:
 | HTTP, under 2026-07-28 or later: unknown method (404) | `-32601` | none | PRO-067 |
 | `tasks/update` with an answer that does not fit its outstanding request. Message `Invalid answer to input request '<key>': <fault>`; the fault text is not part of the contract. | `-32602` | none | PRO-034 |
 | No owner: the default owner resolver refuses a request without issuer or subject (`tools/call`, `get`, `update`, `cancel`). Not retryable. | `-32600`, message naming `IMcpTaskOwnerResolver` | none | PRO-015, HST-038 |
+| Owner whose issuer or subject is longer than 400 characters, after the resolver (all four methods). Not retryable. | `-32600`, fixed message | none | PRO-083 |
+| `tools/call` whose `params` exceed `MaxArgumentsBytes`; no task is created | `-32602`, message names `MaxArgumentsBytes` | none | PRO-080 |
+| `tasks/update` with an answer to an outstanding request larger than `MaxAnswerBytes`; nothing is written | `-32602`, message names `MaxAnswerBytes` | none | PRO-081 |
+| `tasks/update` with more than 32 answer keys; nothing is read or written | `-32602`, message names the limit | none | PRO-079 |
+| HTTP: a body the library must buffer (PRO-061) larger than the larger of `MaxArgumentsBytes` and `MaxAnswerBytes` plus 64 KiB (413) | no JSON-RPC message | none | PRO-082 |
+| `tasks/update`, `tasks/cancel` above the owner's shared write rate: refusal with reason `rate_limited` (as `tasks/get`, own bucket) | `-32603` | `reason`, `retryAfterSeconds` | PRO-078 |
 | Any other MCP protocol error of a custom owner resolver | as thrown | as thrown | PRO-015 |
 | Any other server failure | `-32603` | none | PRO-015 |
 | Refusal (retryable) | `-32603` | `reason`, `retryAfterSeconds` | PRO-006 |
@@ -162,7 +168,7 @@ A client recognises a refusal by `data.retryAfterSeconds`, not by the code or me
 | `queue_full` | `tools/call` | `MaxQueuedTasks` queued in the fleet | admission formula |
 | `shed` | `tools/call` | the instance waits too long for a database connection | admission formula |
 | `fenced` | `tools/call` | the instance is fenced | admission formula |
-| `rate_limited` | `tasks/get` | the owner exceeds the rate on this instance | until a token is free, at least 1 |
+| `rate_limited` | `tasks/get`, `tasks/update`, `tasks/cancel` | the owner exceeds the rate on this instance (`tasks/update` and `tasks/cancel` share one bucket, `tasks/get` has its own) | until a token is free, at least 1 |
 | `signal_failed` | `tasks/cancel`, `tasks/update` | broker mode only: stored, but the instance running the task was not told; not counted in `mcptasks.calls.rejected` | 5 |
 
 Admission formula: estimated wait in seconds ÷ 10, rounded up, clamped to 5–60; 5 while the estimate

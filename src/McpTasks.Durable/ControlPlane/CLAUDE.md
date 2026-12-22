@@ -1,8 +1,14 @@
 # ControlPlane module (`control-plane`)
 
 The correctness core. Runs on its own threads and connections (DD-8): heartbeat + self-fence
-watchdog, the 500 ms instance loop, leader duties (reaper, cleaner), the drain sequence. Work on one
-sub-folder per session where possible.
+watchdog, the 500 ms instance loop (polling mode) or the broker coordinator (broker mode), leader
+duties (reaper, cleaner), the drain sequence. Work on one sub-folder per session where possible.
+
+In broker mode an idle instance (no task of its own, nothing queued) runs no instance loop and no
+periodic poll: its control-plane statements are the heartbeat (every 5 s), one poll per registration,
+and a claim only after a wake-up (or after a full claim or a broker recovery). Statistics are
+read on demand only. The leader adds its timers and a wake-up read every 10 s. Database health
+sampling is not part of this module.
 
 ## Read for a task (pick the sub-folder's line)
 - Spec: `docs/specs/control-plane.md` (CTL-*), sections match the sub-folders.
@@ -32,4 +38,4 @@ sub-folder per session where possible.
 `Contracts/` · `Heartbeat/` · `InstanceLoop/` (polling loop, shared steps, `IWorkCoordinator`) ·
 `Leader/` (5 s cycle of polling mode; `LeaderWorker.Scheduled.cs` = scheduled leader of broker
 mode, CTL-059…066, DD-15) · `Drain/` · `Broker/` (broker coordinator, signal publisher;
-CTL-051…055, CTL-067, CTL-068; DD-14). Polling idle back-off: CTL-069 (DD-15).
+CTL-051…055, CTL-067, CTL-068, CTL-071; DD-14). Polling idle back-off: CTL-069 (DD-15).

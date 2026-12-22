@@ -49,8 +49,25 @@ public sealed class CallOutcomes
         }
 
         _seconds.GetOrAdd(outcome, _ => []).Add(watch.Elapsed.TotalSeconds);
+        if (outcome != Accepted && !outcome.StartsWith("refused ", StringComparison.Ordinal) && _firstFailures.Count < FirstFailuresKept)
+        {
+            _firstFailures.Enqueue(FormattableString.Invariant($"{outcome} after {watch.Elapsed.TotalSeconds:F3} s"));
+        }
+
         return reply;
     }
+
+    private const int FirstFailuresKept = 5;
+
+    private readonly ConcurrentQueue<string> _firstFailures = new();
+
+    /// <summary>The first few calls that got neither a result nor a refusal: the outcome (status or exception type, message) and its duration.</summary>
+    public IReadOnlyCollection<string> FirstFailures => [.. _firstFailures];
+
+    /// <summary>Calls without a reply or with an error, by outcome, for the outcomes whose key satisfies <paramref name="match"/>.</summary>
+    public int FailuresMatching(Func<string, bool> match) => _seconds
+        .Where(o => o.Key != Accepted && !o.Key.StartsWith("refused ", StringComparison.Ordinal) && match(o.Key))
+        .Sum(o => o.Value.Count);
 
     /// <summary>"outcome: count (median, p99, max seconds)" for every outcome, most frequent first.</summary>
     public IEnumerable<string> Describe() => _seconds

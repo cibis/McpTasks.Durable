@@ -198,25 +198,30 @@ internal sealed class LeaderSubscription : IAsyncDisposable
 
     private async Task HandleAsync(ServiceBusSessionReceiver receiver, ServiceBusReceivedMessage message, CancellationToken stop)
     {
-        var signal = SignalMessages.ToSignal(message);
-        if (signal is null)
+        var signals = SignalMessages.ToSignals(message);
+        if (signals is null)
         {
             Log.MalformedMessage(_logger, _queue, message.MessageId);
             await receiver.CompleteMessageAsync(message, CancellationToken.None).ConfigureAwait(false);
             return;
         }
 
-        try
+        // In order; the message is completed only after every handler returned (SBR-005). A failure
+        // abandons it, and the redelivery runs the handlers that already returned again (idempotent, HST-045).
+        foreach (var signal in signals)
         {
-            await _onSignal(signal, stop).ConfigureAwait(false);
-        }
+            try
+            {
+                await _onSignal(signal, stop).ConfigureAwait(false);
+            }
 #pragma warning disable CA1031 // Any handler failure abandons the message, so it is delivered again.
-        catch (Exception ex)
+            catch (Exception ex)
 #pragma warning restore CA1031
-        {
-            Log.SignalHandlerFailed(_logger, signal.TaskId, ex);
-            await receiver.AbandonMessageAsync(message, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-            return;
+            {
+                Log.SignalHandlerFailed(_logger, signal.TaskId, ex);
+                await receiver.AbandonMessageAsync(message, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                return;
+            }
         }
 
         await receiver.CompleteMessageAsync(message, CancellationToken.None).ConfigureAwait(false);

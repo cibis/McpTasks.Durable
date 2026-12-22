@@ -83,7 +83,7 @@ instances × (MainPoolMax + 3) + reserve ≤ limit
 
 ## Data Protection and server wiring
 
-The same as on PostgreSQL: see the sections of those names in `postgresql.md`; protecting the keys (Azure Key Vault) is in `data-protection.md`. The key ring is needed only
+The same on both databases: see [server-wiring.md](server-wiring.md); protecting the keys (Azure Key Vault) is in `data-protection.md`. The key ring is needed only
 when the host calls `UseDataProtection()`, as the sample does; it keeps its
 key ring in the task database (`mcp_server.data_protection_keys`, created by its `migrate`, which
 grants the role `mcptasks_app` `SELECT` and `INSERT` on it).
@@ -96,9 +96,8 @@ in-memory broker.
 
 ## Tools, clients and logs
 
-The same on both databases: see these sections of `postgresql.md`.
+The same on both databases:
 
-- **Tools that ask for input**
-- **Answering input requests**
-- **Retrying a tool call**
-- **Refusals in the server log**
+- Server wiring (health checks, preStop and shutdown, allowed origins), retrying a tool call and
+  refusals in the server log: [server-wiring.md](server-wiring.md)
+- Tools that ask for input, and answering input requests: [input-requests.md](input-requests.md)

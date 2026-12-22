@@ -217,74 +217,157 @@ public sealed class ScheduledLeaderTests
 
     [Fact(Timeout = _timeout)]
     [Trait("Req", "CTL-063")]
-    public async Task WakeUpCheck_TaskStillQueued_AnnouncesItsToolEveryThirtySecondsUntilItIsClaimed()
+    public async Task WakeUpCheck_NoneBeforeTenSeconds_ThenEveryTenSecondsOnOneReadAnnouncingEachReturnedTool()
     {
         await using var db = new LeaderDatabase();
-        var task = db.SetTask(Guid.NewGuid(), queued: true, TimeSpan.FromHours(1), tool: "report");
+        db.StaleTools = ["alpha", "beta"];
         await db.StartLeadingAsync();
         var read = Assert.Single(Of(db, Calls.ReadUnfinishedTasks)).At;
 
-        await db.Plane.RunToAsync(db.Plane.After(read, TimeSpan.FromSeconds(29.5)), _second);
+        // Nothing before 10 s after the full check (which ends at or after its task read).
+        await db.Plane.RunToAsync(db.Plane.After(read, TimeSpan.FromSeconds(9.5)), _second);
         Assert.Empty(db.Broker.Announced);
+        Assert.Equal(0, Count(db, Calls.ReadStaleQueuedTools));
+        await db.Plane.RunUntilAsync(() => db.Broker.Announced.Count >= 2, TimeSpan.FromSeconds(6), "the first check");
+        await db.Plane.RunUntilAsync(() => db.Broker.Announced.Count >= 6, TimeSpan.FromSeconds(25), "three checks");
+
+        var checks = Of(db, Calls.ReadStaleQueuedTools);
+        Assert.InRange(checks.Count, 3, 4);
+        Assert.True(checks[0].At >= db.Plane.After(read, TimeSpan.FromSeconds(10)));
+        Assert.All(checks, c => Assert.Equal(TimeSpan.FromSeconds(30), c.Argument<TimeSpan>(1)));
+        for (var i = 1; i < checks.Count; i++)
+        {
+            Assert.InRange(
+                db.Plane.Between(checks[i - 1].At, checks[i].At),
+                TimeSpan.FromSeconds(9.5),
+                TimeSpan.FromSeconds(10.75));
+        }
+
+        // One wake-up per tool and check, however many tasks a tool has.
+        var perTool = db.Broker.Announced.GroupBy(w => w.ToolName).ToDictionary(g => g.Key, g => g.Count());
+        Assert.Equal(["alpha", "beta"], perTool.Keys.Order());
+        Assert.Equal(perTool["alpha"], perTool["beta"]);
+        Assert.InRange(perTool["alpha"], 3, 4);
         Assert.Equal(0, Count(db, Calls.ReadUnfinishedTask));
-        await db.Plane.RunUntilAsync(() => db.Broker.Announced.Count >= 1, TimeSpan.FromSeconds(2), "the first check");
-        await db.Plane.RunUntilAsync(() => db.Broker.Announced.Count >= 2, TimeSpan.FromSeconds(32), "the second check");
-
-        Assert.Equal([new McpTaskWork("report"), new McpTaskWork("report")], db.Broker.Announced);
-        var checks = Of(db, Calls.ReadUnfinishedTask);
-        Assert.Equal(2, checks.Count);
-        Assert.All(checks, c => Assert.Equal(task.TaskId, c.Argument<Guid>(1)));
-        Assert.InRange(
-            db.Plane.Between(checks[0].At, checks[1].At),
-            TimeSpan.FromSeconds(29.75),
-            TimeSpan.FromSeconds(30.5));
-
-        // Claimed: the next check reads it, announces nothing and is the last.
-        db.Claim(task.TaskId);
-        await db.Plane.RunForAsync(TimeSpan.FromSeconds(95), _second);
-        Assert.Equal(3, Count(db, Calls.ReadUnfinishedTask));
-        Assert.Equal(2, db.Broker.Announced.Count);
+        Assert.Equal(1, Count(db, Calls.ReadUnfinishedTasks));
     }
 
     [Fact(Timeout = _timeout)]
     [Trait("Req", "CTL-063")]
-    [Trait("Req", "CTL-062")]
-    public async Task WakeUpCheck_TaskGone_EndsTheChecksAndDropsItsDeadline()
+    public async Task WakeUpCheck_NothingStale_ReadsAndAnnouncesNothing()
     {
         await using var db = new LeaderDatabase();
-        var task = db.SetTask(Guid.NewGuid(), queued: true, TimeSpan.FromSeconds(50));
         await db.StartLeadingAsync();
-        await db.FullCheckReapedAsync();
-        db.RemoveTask(task.TaskId);
 
         await db.Plane.RunUntilAsync(
-            () => Count(db, Calls.ReadUnfinishedTask) >= 1, TimeSpan.FromSeconds(32), "the wake-up check", _second);
-        var expiries = Count(db, Calls.Expire);
-        await db.Plane.RunToAsync(db.FiresAt(task.ExpiresAt) + db.Plane.After(0, TimeSpan.FromSeconds(30)), _second);
+            () => Count(db, Calls.ReadStaleQueuedTools) >= 2, TimeSpan.FromSeconds(30), "two checks", _second);
 
         Assert.Empty(db.Broker.Announced);
-        Assert.Equal(1, Count(db, Calls.ReadUnfinishedTask));
-        Assert.Equal(expiries, Count(db, Calls.Expire));
+        Assert.True(db.Plane.State.IsLeader);
     }
 
     [Fact(Timeout = _timeout)]
     [Trait("Req", "CTL-063")]
-    public async Task WakeUpCheck_AnnounceFails_IsOnlyLoggedAndTheTaskIsCheckedAgain()
+    public async Task WakeUpCheck_AnnounceFails_IsOnlyLoggedAndTheOtherToolsAreAnnounced()
     {
         await using var db = new LeaderDatabase();
-        db.SetTask(Guid.NewGuid(), queued: true, TimeSpan.FromHours(1));
+        db.StaleTools = ["alpha", "beta", "gamma"];
         var failures = 0;
         db.Broker.BeforeAnnounce = (_, _) =>
             Interlocked.Increment(ref failures) == 1 ? throw new BrokerOutageException() : Task.CompletedTask;
         await db.StartLeadingAsync();
 
         await db.Plane.RunUntilAsync(
-            () => db.Broker.Announced.Count >= 2, TimeSpan.FromSeconds(65), "a second check", _second);
+            () => db.Broker.Announced.Count >= 2, TimeSpan.FromSeconds(15), "the announces of the first check", _second);
 
-        Assert.Equal(2, Count(db, Calls.ReadUnfinishedTask));
+        Assert.Equal(1, Count(db, Calls.ReadStaleQueuedTools));
         Assert.True(db.Plane.State.IsLeader);
         Assert.Equal(1, db.Broker.LeaderSubscribeCalls);
         Assert.Equal(1, Count(db, Calls.ReadUnfinishedTasks));
+    }
+
+    [Fact(Timeout = _timeout)]
+    [Trait("Req", "CTL-063")]
+    public async Task WakeUpCheck_ReadFails_IsOnlyLoggedAndTriedAgainAtTheNextCheck()
+    {
+        await using var db = new LeaderDatabase();
+        db.StaleTools = ["alpha"];
+        var failures = 0;
+        db.OnStaleRead = () =>
+        {
+            if (Interlocked.Increment(ref failures) == 1)
+            {
+                throw new FakeDbException();
+            }
+        };
+        await db.StartLeadingAsync();
+
+        await db.Plane.RunUntilAsync(
+            () => db.Broker.Announced.Count >= 1, TimeSpan.FromSeconds(30), "the check after the failed one", _second);
+
+        var checks = Of(db, Calls.ReadStaleQueuedTools);
+        Assert.Equal(2, checks.Count);
+        Assert.InRange(
+            db.Plane.Between(checks[0].At, checks[1].At), TimeSpan.FromSeconds(9.5), TimeSpan.FromSeconds(10.75));
+        Assert.Equal(new McpTaskWork("alpha"), Assert.Single(db.Broker.Announced));
+        Assert.True(db.Plane.State.IsLeader);
+        Assert.Equal(1, db.Broker.LeaderSubscribeCalls);
+        Assert.Equal(1, Count(db, Calls.ReadUnfinishedTasks));
+    }
+
+    [Fact(Timeout = _timeout)]
+    [Trait("Req", "CTL-063")]
+    [Trait("Req", "CTL-060")]
+    public async Task WakeUpCheck_LeadershipEnds_StopsTheChecks()
+    {
+        await using var db = new LeaderDatabase();
+        db.StaleTools = ["alpha"];
+        await db.StartLeadingAsync();
+        await db.Plane.RunUntilAsync(
+            () => db.Broker.Announced.Count >= 1, TimeSpan.FromSeconds(15), "the first check", _second);
+        db.SetOther(_lowest, TimeSpan.FromMinutes(10), leads: true);
+
+        await db.SendToLeaderAsync(new McpTaskSignal(McpTaskSignalKind.InstanceRegistered, _lowest));
+        await db.Plane.RunUntilAsync(
+            () => !db.Plane.State.IsLeader && db.Broker.LeaderSubscriptions == 0,
+            TimeSpan.FromSeconds(2),
+            "the instance to stop leading");
+        var reads = Count(db, Calls.ReadStaleQueuedTools);
+        var announced = db.Broker.Announced.Count;
+        await db.Plane.RunForAsync(TimeSpan.FromSeconds(60), _second);
+
+        Assert.Equal(reads, Count(db, Calls.ReadStaleQueuedTools));
+        Assert.Equal(announced, db.Broker.Announced.Count);
+    }
+
+    [Fact(Timeout = _timeout)]
+    [Trait("Req", "CTL-063")]
+    [Trait("Req", "CTL-060")]
+    [Trait("Req", "CTL-065")]
+    public async Task WakeUpCheck_LeaderRestarts_IsScheduledAnewTenSecondsAfterTheFullCheck()
+    {
+        await using var db = new LeaderDatabase();
+        db.EarliestDeleteAfter = db.Now + TimeSpan.FromSeconds(40);
+        var fail = 1;
+        db.Plane.Control.OnDeleteDueFinishedTasks = size =>
+            Interlocked.Exchange(ref fail, 0) == 1 ? throw new FakeDbException() : size;
+        await db.StartLeadingAsync();
+        await db.Plane.RunUntilAsync(
+            () => Count(db, Calls.DeleteDueFinishedTasks) >= 1, TimeSpan.FromSeconds(60), "the failing step", _second);
+        var failed = Of(db, Calls.DeleteDueFinishedTasks)[0].At;
+        var checksBefore = Count(db, Calls.ReadStaleQueuedTools);
+
+        await db.Plane.RunUntilAsync(
+            () => Count(db, Calls.ReadUnfinishedTasks) >= 2 && db.Plane.State.IsLeader,
+            TimeSpan.FromSeconds(15),
+            "the instance to lead again");
+        var again = Of(db, Calls.ReadUnfinishedTasks)[1].At;
+        Assert.Equal(checksBefore, Count(db, Calls.ReadStaleQueuedTools));
+        await db.Plane.RunUntilAsync(
+            () => Count(db, Calls.ReadStaleQueuedTools) > checksBefore, TimeSpan.FromSeconds(15), "the first check", _second);
+
+        Assert.True(failed < again);
+        Assert.True(Of(db, Calls.ReadStaleQueuedTools)[checksBefore].At >= db.Plane.After(again, TimeSpan.FromSeconds(10)));
     }
 
     [Fact(Timeout = _timeout)]
@@ -292,7 +375,7 @@ public sealed class ScheduledLeaderTests
     [Trait("Req", "CTL-062")]
     [Trait("Req", "CTL-063")]
     [Trait("Req", "HST-050")]
-    public async Task LeaderChannel_TaskQueued_SetsItsWakeUpCheckAndItsDeadline()
+    public async Task LeaderChannel_TaskQueued_SetsOnlyItsDeadlineAndNoWakeUpCheck()
     {
         await using var db = new LeaderDatabase();
         await db.StartLeadingAsync();
@@ -303,20 +386,20 @@ public sealed class ScheduledLeaderTests
 
         await db.SendToLeaderAsync(
             new McpTaskSignal(McpTaskSignalKind.TaskQueued, task.TaskId, ToolName: "report", ExpiresAt: task.ExpiresAt));
-        await db.Plane.RunUntilAsync(
-            () => db.Broker.Announced.Count >= 1, TimeSpan.FromSeconds(32), "the wake-up check", _second);
-        Assert.Equal(new McpTaskWork("report"), Assert.Single(db.Broker.Announced));
+        await db.Plane.RunToAsync(db.FiresAt(task.ExpiresAt) - db.Plane.After(0, TimeSpan.FromMilliseconds(500)), _second);
         Assert.Equal(expiries, Count(db, Calls.Expire));
         await db.Plane.RunUntilAsync(
-            () => Count(db, Calls.Expire) > expiries, TimeSpan.FromSeconds(25), "the deadline", _second);
+            () => Count(db, Calls.Expire) > expiries, TimeSpan.FromSeconds(8), "the deadline", _second);
 
         Assert.True(Of(db, Calls.Expire)[expiries].At >= db.FiresAt(task.ExpiresAt));
+        Assert.Empty(db.Broker.Announced);
+        Assert.Equal(0, Count(db, Calls.ReadUnfinishedTask));
     }
 
     [Fact(Timeout = _timeout)]
-    [Trait("Req", "CTL-063")]
+    [Trait("Req", "CTL-061")]
     [Trait("Req", "CTL-060")]
-    public async Task LeaderChannel_DuplicatedSignals_KeepOneCheckPerTaskAndInstance()
+    public async Task LeaderChannel_DuplicatedSignals_KeepOneLeaseCheckPerInstanceAndNoTaskRead()
     {
         await using var db = new LeaderDatabase();
         await db.StartLeadingAsync();
@@ -330,9 +413,7 @@ public sealed class ScheduledLeaderTests
         await db.SendToLeaderAsync(new McpTaskSignal(McpTaskSignalKind.InstanceRegistered, other));
         await db.Plane.RunToAsync(db.FiresAt(leaseEnd) + db.Plane.After(0, TimeSpan.FromSeconds(1)), _second);
 
-        // One wake-up check per 30 s (one at about 30 s), one lease check at the lease end.
-        Assert.Single(db.Broker.Announced);
-        Assert.Equal(1, Count(db, Calls.ReadUnfinishedTask));
+        Assert.Equal(0, Count(db, Calls.ReadUnfinishedTask));
         var atLeaseEnd = Of(db, Calls.ReadLiveInstances).Count(c => c.At >= db.FiresAt(leaseEnd));
         Assert.Equal(1, atLeaseEnd);
     }
@@ -489,6 +570,7 @@ public sealed class ScheduledLeaderTests
     {
         await using var db = new LeaderDatabase();
         var task = db.SetTask(Guid.NewGuid(), queued: true, TimeSpan.FromSeconds(50));
+        db.StaleTools = ["echo"];
         db.EarliestDeleteAfter = db.Now + TimeSpan.FromSeconds(40);
         await db.StartLeadingAsync();
         await db.FullCheckReapedAsync();
@@ -502,9 +584,12 @@ public sealed class ScheduledLeaderTests
             TimeSpan.FromSeconds(2),
             "the instance to stop leading");
         var reads = Count(db, Calls.ReadLiveInstances);
+        var announced = db.Broker.Announced.Count;
+        var checks = Count(db, Calls.ReadStaleQueuedTools);
         await db.Plane.RunToAsync(db.FiresAt(task.ExpiresAt) + db.Plane.After(0, TimeSpan.FromSeconds(30)), _second);
 
-        Assert.Empty(db.Broker.Announced);
+        Assert.Equal(announced, db.Broker.Announced.Count);
+        Assert.Equal(checks, Count(db, Calls.ReadStaleQueuedTools));
         Assert.Equal(0, Count(db, Calls.ReadUnfinishedTask));
         Assert.Equal(expiries, Count(db, Calls.Expire));
         Assert.Equal(0, Count(db, Calls.DeleteDueFinishedTasks));
@@ -517,21 +602,16 @@ public sealed class ScheduledLeaderTests
     public async Task Leader_StepFails_StopsLeadingAndLooksForTheLeaderAfterTheReaperInterval()
     {
         await using var db = new LeaderDatabase();
-        db.SetTask(Guid.NewGuid(), queued: true, TimeSpan.FromHours(1));
+        db.EarliestDeleteAfter = db.Now + TimeSpan.FromSeconds(40);
         var fail = 1;
-        db.OnTaskRead = _ =>
-        {
-            if (Interlocked.Exchange(ref fail, 0) == 1)
-            {
-                throw new FakeDbException();
-            }
-        };
+        db.Plane.Control.OnDeleteDueFinishedTasks = size =>
+            Interlocked.Exchange(ref fail, 0) == 1 ? throw new FakeDbException() : size;
         await db.StartLeadingAsync();
         var reads = Count(db, Calls.ReadLiveInstances);
 
         await db.Plane.RunUntilAsync(
-            () => Count(db, Calls.ReadUnfinishedTask) >= 1, TimeSpan.FromSeconds(32), "the failing check", _second);
-        var failed = Of(db, Calls.ReadUnfinishedTask)[0].At;
+            () => Count(db, Calls.DeleteDueFinishedTasks) >= 1, TimeSpan.FromSeconds(60), "the failing step", _second);
+        var failed = Of(db, Calls.DeleteDueFinishedTasks)[0].At;
         await db.Plane.RunUntilAsync(
             () => db.Broker.LeaderSubscribeCalls >= 2 && db.Plane.State.IsLeader,
             TimeSpan.FromSeconds(15),

@@ -84,6 +84,7 @@ if ($problems.Count -gt 0 -and -not $DryRun) { throw 'Prerequisites of the inspe
 $startArgs = @{
     Name = $Name; Profile = $def.Profile; Databases = $def.Databases; Sku = $def.Sku; Location = $Location
     ExpiresHours = $def.ExpiresHours; WithServiceBus = $def.ServiceBus
+    WithMonitoring = $def.Monitoring
     Yes = [bool]$Yes; DryRun = [bool]$DryRun
 }
 if ($Subscription) { $startArgs.Subscription = $Subscription }

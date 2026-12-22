@@ -79,6 +79,21 @@ internal interface ITaskStatements
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Returns a task that <paramref name="instanceId"/> claimed but never started to the queue: status
+    /// <c>queued</c>, no instance, no claim time; <c>queued_at</c> (its place in the queue) and every
+    /// other column are kept. Applies only to a <c>working</c> task owned by the instance that has no
+    /// input request. Returns true if a row changed; false, changing nothing, otherwise (unknown,
+    /// ended, owned by another instance, not working, or with an input request). Never touches
+    /// finished tasks.
+    /// </summary>
+    /// <remarks>STO-060</remarks>
+    public Task<bool> RequeueTaskAsync(
+        DbConnection connection,
+        Guid taskId,
+        Guid instanceId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// The answer of a delivered input request; call it after winning the delivery claim. Null when
     /// the request is gone because its task ended.
     /// </summary>

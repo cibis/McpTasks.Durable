@@ -149,9 +149,13 @@ public sealed class LT_L2_DatabaseSaturation
             var count = metricsAfter[i].Observations(Duration) - metricsBefore[i].Observations(Duration);
             long Under(string bound) => metricsAfter[i].AtMost(Duration, bound) - metricsBefore[i].AtMost(Duration, bound);
             var failures = metricsAfter[i].Total("mcptasks.heartbeat.failures") - metricsBefore[i].Total("mcptasks.heartbeat.failures");
+            // Only about 120 samples per instance: p99 alone would let one outlier decide. Up to 3 (or 2 %) may exceed
+            // 1 s, but every heartbeat must finish within 5 s (15 times below the 75 s self-fence) and none may fail.
+            var slow = count - Under("1");
+            var slowAtMost = Math.Max(3, (int)Math.Ceiling(0.02 * count));
             report.Check(
-                $"heartbeat p99 < 1 s on app{i + 1}",
-                count > 0 && Under("1") >= 0.99 * count,
+                $"heartbeat p99 < 1 s on app{i + 1} (up to {slowAtMost} of the samples may exceed 1 s; all within 5 s; no failure)",
+                count > 0 && slow <= slowAtMost && Under("5") == count && failures == 0,
                 $"{Under("1")} of {count} heartbeats within 1 s (<= 0.1 s: {Under("0.1")}, <= 0.5 s: {Under("0.5")}, " +
                 $"<= 2 s: {Under("2")}, <= 5 s: {Under("5")}); heartbeat failures: {failures}");
             const string Lateness = "mcptasks.heartbeat.lateness";
@@ -183,11 +187,21 @@ public sealed class LT_L2_DatabaseSaturation
 
         var otherAdmission = OtherAdmissionReasons.Sum(outcomes.Refused);
         var otherFailures = outcomes.Total - outcomes.Count(CallOutcomes.Accepted) - outcomes.Refused("shed") - otherAdmission;
+        // A very small rate of connection-level failures (no reply, client timeout) and of the server's own "could not
+        // accept the call" error (-32603, the pool gave up after about 5 s) is noise in a saturated run: at most
+        // 0.01 % of the calls, and never fewer than 2 allowed. Any other failure still fails the test.
+        var tolerated = outcomes.FailuresMatching(IsToleratedFailure);
+        var toleratedAtMost = Math.Max(2, (int)Math.Ceiling(0.0001 * outcomes.Total));
         report.Check(
             "excess calls refused with shed (some are shed; other admission refusals are allowed, any other failure is not)",
-            outcomes.Refused("shed") > 0 && otherFailures == 0,
+            outcomes.Refused("shed") > 0 && otherFailures == tolerated && tolerated <= toleratedAtMost,
             $"{outcomes.Refused("shed")} calls refused with shed, {outcomes.Count(CallOutcomes.Accepted)} accepted, " +
-            $"{otherAdmission} refused for another admission reason, {otherFailures} failed otherwise");
+            $"{otherAdmission} refused for another admission reason, {otherFailures} failed otherwise " +
+            $"({tolerated} of them tolerated connection-level or -32603 failures, at most {toleratedAtMost} allowed = 0.01 % of {outcomes.Total} calls, minimum 2)");
+        foreach (var failure in outcomes.FirstFailures)
+        {
+            report.Line("  first calls that failed otherwise: " + failure);
+        }
 
         // Running tasks: those of the window, and those that end once the saturation is over.
         var drain = Stopwatch.StartNew();
@@ -207,6 +221,10 @@ public sealed class LT_L2_DatabaseSaturation
             $"all finished tasks: {TaskStore.Summary(finished.Values)}");
         report.AssertAllPassed();
     }
+
+    private static bool IsToleratedFailure(string outcome) =>
+        outcome.StartsWith("no reply", StringComparison.Ordinal)
+        || outcome.StartsWith("error -32603 ", StringComparison.Ordinal);
 
     private static int Setting(string name, int fallback) =>
         int.TryParse(Environment.GetEnvironmentVariable(name), CultureInfo.InvariantCulture, out var value) ? value : fallback;

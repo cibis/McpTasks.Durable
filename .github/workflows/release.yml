@@ -2,8 +2,10 @@ name: release
 
 # NuGet release pipeline (CLD-029 to CLD-033). Nothing is published before a person approves.
 #
-# - A pushed tag v<SemVer> (the first is v1.0.0-preview.1; nothing lower is accepted) runs everything. The job
-#   `publish` waits for a person to approve the environment `nuget-publish`.
+# - A pushed tag v<SemVer> (nothing below v1.0.0-preview.1 is accepted) runs everything. The job
+#   `publish` waits for a person to approve the environment `nuget-publish`. A tag with a suffix (v1.0.0-preview.N,
+#   v1.0.0-rc.N) is a NuGet prerelease and a GitHub pre-release; a tag without one (v1.0.0) is a stable release
+#   and its CHANGELOG section must be dated and "Unreleased" empty (Get-ReleaseVersion.ps1).
 # - workflow_dispatch is a REHEARSAL only: it runs validate, build-test and evidence and NEVER publishes.
 #   The input dryRun must stay true; false is refused in validate.
 # - Never pull_request or pull_request_target; never for forks.
@@ -18,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to rehearse, for example 1.0.0-preview.1 (strict SemVer, not below the minimum release version)'
+        description: 'Version to rehearse, for example 1.0.0 or 1.0.0-preview.3 (strict SemVer, not below the minimum release version)'
         required: true
         type: string
       dryRun:
@@ -328,12 +330,12 @@ jobs:
       - name: Release notes from the CHANGELOG section of this version
         shell: pwsh
         run: ./eng/release/Get-ReleaseVersion.ps1 -Tag $env:TAG -NotesFile "$env:RUNNER_TEMP/notes.md"
-      - name: Create the GitHub Release (pre-release flag for prerelease versions)
+      - name: Create the GitHub Release (pre-release flag for prerelease versions, latest for a stable one)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flag=""
-          if [ "$PRERELEASE" = "true" ]; then flag="--prerelease"; fi
+          if [ "$PRERELEASE" = "true" ]; then flag="--prerelease"; else flag="--latest"; fi
           gh release create "$TAG" "$RUNNER_TEMP"/packages/*.nupkg "$RUNNER_TEMP"/packages/*.snupkg "$RUNNER_TEMP"/packages/SHA256SUMS.txt \
             --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $flag

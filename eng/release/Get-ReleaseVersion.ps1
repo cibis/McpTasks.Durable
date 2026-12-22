@@ -39,6 +39,18 @@ function Get-ChangelogSection([string]$Text, [string]$Version) {
     return $result
 }
 
+# Pure. Extra CHANGELOG rules of a stable (non-prerelease) version, as a list of problems (empty when fine): its
+# heading must carry a date (## [1.0.0] - YYYY-MM-DD) and an "Unreleased" section must not hold entries (they
+# belong in the release section). A prerelease version is not held to these two rules.
+function Get-StableChangelogProblems([string]$Text, [string]$Version) {
+    $problems = New-Object System.Collections.Generic.List[string]
+    $dated = '(?m)^##\s*\[' + [regex]::Escape($Version) + '\]\s*-\s*\d{4}-\d{2}-\d{2}\s*$'
+    if ($Text -notmatch $dated) { $problems.Add("the CHANGELOG heading of $Version must carry a date: '## [$Version] - YYYY-MM-DD'.") }
+    $unreleased = Get-ChangelogSection -Text $Text -Version 'Unreleased'
+    if ($null -ne $unreleased) { $problems.Add("the CHANGELOG still has entries under '## [Unreleased]': move them into the section of $Version before a stable release.") }
+    return @($problems)
+}
+
 # Pure. Exactly one of -Tag (v<semver>, optionally refs/tags/...) and -Version (<semver>, one optional leading v).
 function Resolve-ReleaseVersion([string]$Tag, [string]$Version) {
     if (($Tag -and $Version) -or (-not $Tag -and -not $Version)) { throw 'Give exactly one of -Tag and -Version.' }
@@ -65,6 +77,10 @@ if ($MyInvocation.InvocationName -ne '.') {
     if (-not (Test-Path $ChangelogPath)) { throw "CHANGELOG not found: $ChangelogPath" }
     $notes = Get-ChangelogSection -Text ([IO.File]::ReadAllText($ChangelogPath)) -Version $r.Version
     if ($null -eq $notes) { throw "CHANGELOG.md has no non-empty section '## [$($r.Version)]'. Add it before releasing." }
+    if (-not $r.IsPrerelease) {
+        $stable = @(Get-StableChangelogProblems -Text ([IO.File]::ReadAllText($ChangelogPath)) -Version $r.Version)
+        if ($stable.Count -gt 0) { throw ('Stable release ' + $r.Version + ': ' + ($stable -join ' ')) }
+    }
     if ($NotesFile) { [IO.File]::WriteAllText($NotesFile, $notes + "`n") }
     Write-Host "Release version $($r.Version) (tag $($r.Tag)), prerelease: $($r.IsPrerelease), minimum $($script:MinimumReleaseVersion)."
     if ($GitHubOutput -and $env:GITHUB_OUTPUT) {

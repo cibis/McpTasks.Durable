@@ -22,7 +22,12 @@ Five packages:
 | `McpTasks.Durable.AzureServiceBus` | Optional signal broker on Azure Service Bus Standard. It replaces polling between instances; register it with `AddMcpTasksAzureServiceBus(...)`. Works with either provider. |
 | `McpTasks.Conformance` | xUnit suite that checks any task store implementation. |
 
-A `dotnet new` template package (`McpTasks.Templates`) follows in a later preview.
+Broker mode against polling mode (measured on Azure SQL with Service Bus): idle database load is about 75 to 80 % lower,
+a cancel or an answer reaching another instance takes tens of milliseconds instead of hundreds, and a sustained load
+with many instances and long tasks used about 37 % fewer statements. At high task rates (25 tasks/s and more, measured
+locally) the difference is small. Polling mode is simpler and needs no Service Bus; see the [signal broker guide](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/signal-broker.md).
+
+A `dotnet new` template package (`McpTasks.Templates`) follows in a later release.
 
 Install the library and one provider, for example
 `dotnet add package McpTasks.Durable --prerelease` and
@@ -71,6 +76,10 @@ await app.RunAsync();
 return 0;
 ```
 
+On SQL Server, create the database first, turn on `READ_COMMITTED_SNAPSHOT` (the server does not start without it)
+and use two logins, one for `migrate` and one for the application; the
+[SQL Server guide](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/sqlserver.md) has the steps.
+
 Run `dotnet run -- migrate` once with a login that may create schemas, then `dotnet run`. A client creates a
 task with `tools/call` (declaring the tasks extension) and polls `tasks/get` until the status is `completed`,
 `failed` or `cancelled`.
@@ -89,6 +98,10 @@ More is in the [repository](https://github.com/cibis/McpTasks.Durable), not in t
 - Guides: [getting started](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/getting-started.md), [PostgreSQL](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/postgresql.md),
   [SQL Server](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/sqlserver.md), [signal broker](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/signal-broker.md),
   [authentication](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/authentication.md) and [Data Protection](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/data-protection.md).
+- Operating it: metrics come from the meter `McpTasks` and traces from the activity source `McpTasks`
+  ([monitoring](https://github.com/cibis/McpTasks.Durable/blob/main/docs/guides/monitoring.md)). A task of a crashed
+  instance fails with the reason `instance_dead` about 95 to 100 seconds after the crash with the default
+  settings; until then it still shows `working`.
 - Sample servers ([plain](https://github.com/cibis/McpTasks.Durable/blob/main/samples/McpTasks.Sample.Server), [authenticated](https://github.com/cibis/McpTasks.Durable/blob/main/samples/McpTasks.Sample.Authenticated),
   [runtime board](https://github.com/cibis/McpTasks.Durable/blob/main/samples/McpTasks.RuntimeBoard)) and the Docker Compose deployments.
 - Deploying to Azure: the Bicep files and scripts are in the repository only. Start with the
@@ -97,4 +110,4 @@ More is in the [repository](https://github.com/cibis/McpTasks.Durable), not in t
 
 ## Status
 
-Preview. The API and the database schema can still change before 1.0.
+Version 1.0.0. The `dotnet new` template follows in a later release; see the known issues in the repository.

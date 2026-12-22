@@ -35,14 +35,20 @@ internal sealed class AzureServiceBusSignalBroker : IMcpTaskSignalBroker, IAsync
     private readonly ServiceBusSender _workSender;
     private readonly ServiceBusReceiver _workReceiver;
     private readonly ServiceBusSender _signalSender;
+    private readonly TimeProvider _time;
+    private readonly LeaderMessageCollector _leaderCollector;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, WakeUpLimiter> _wakeUps = new();
 
     internal AzureServiceBusSignalBroker(
         ServiceBusClient client,
         string workQueue,
         string signalQueue,
         TimeSpan signalTimeToLive,
-        ILogger logger)
+        ILogger logger,
+        TimeProvider? timeProvider = null)
     {
+        _time = timeProvider ?? TimeProvider.System;
+        _leaderCollector = new LeaderMessageCollector(_time, SendLeaderMessagesAsync);
         _client = client;
         _workQueue = workQueue;
         _signalQueue = signalQueue;
@@ -58,14 +64,27 @@ internal sealed class AzureServiceBusSignalBroker : IMcpTaskSignalBroker, IAsync
     }
 
     /// <inheritdoc />
-    /// <remarks>HST-045, SBR-002</remarks>
-    public async Task AnnounceWorkAsync(McpTaskWork work, CancellationToken cancellationToken)
+    /// <remarks>HST-045, SBR-002, SBR-013</remarks>
+    public Task AnnounceWorkAsync(McpTaskWork work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(work);
         ArgumentException.ThrowIfNullOrEmpty(work.ToolName, nameof(work));
+        var limiter = _wakeUps.GetOrAdd(
+            work.ToolName,
+            static (tool, self) => new WakeUpLimiter(
+                self._time,
+                token => self.SendWakeUpAsync(tool, token),
+                ex => Log.TrailingWakeUpFailed(self._logger, tool, ex)),
+            this);
+        return limiter.AnnounceAsync(cancellationToken);
+    }
+
+    private async Task SendWakeUpAsync(string toolName, CancellationToken cancellationToken)
+    {
         try
         {
-            await _workSender.SendMessageAsync(SignalMessages.ToMessage(work, WorkTimeToLive), cancellationToken)
+            await _workSender.SendMessageAsync(
+                SignalMessages.ToMessage(new McpTaskWork(toolName), WorkTimeToLive), cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessagingEntityNotFound)
@@ -164,15 +183,21 @@ internal sealed class AzureServiceBusSignalBroker : IMcpTaskSignalBroker, IAsync
     }
 
     /// <inheritdoc />
-    /// <remarks>HST-049, SBR-010</remarks>
-    public async Task SendToLeaderAsync(McpTaskSignal signal, CancellationToken cancellationToken)
+    /// <remarks>HST-049, SBR-010, SBR-015</remarks>
+    public Task SendToLeaderAsync(McpTaskSignal signal, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(signal);
+        return _leaderCollector.AddAsync(signal, cancellationToken);
+    }
+
+    private async Task SendLeaderMessagesAsync(IReadOnlyList<McpTaskSignal> signals, CancellationToken cancellationToken)
+    {
         try
         {
-            await _signalSender.SendMessageAsync(
-                SignalMessages.ToMessage(SignalMessages.LeaderSessionId, signal, LeaderTimeToLive),
-                cancellationToken).ConfigureAwait(false);
+            foreach (var message in SignalMessages.ToLeaderMessages(signals, LeaderTimeToLive))
+            {
+                await _signalSender.SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (ServiceBusException ex) when (ex.Reason == ServiceBusFailureReason.MessagingEntityNotFound)
         {
@@ -214,6 +239,13 @@ internal sealed class AzureServiceBusSignalBroker : IMcpTaskSignalBroker, IAsync
     /// <remarks>SBR-009</remarks>
     public async ValueTask DisposeAsync()
     {
+        // Pending wake-ups and leader signals are sent first (bounded wait), then the links close (SBR-014, SBR-016).
+        foreach (var limiter in _wakeUps.Values)
+        {
+            await limiter.DisposeAsync().ConfigureAwait(false);
+        }
+
+        await _leaderCollector.DisposeAsync().ConfigureAwait(false);
         await _workSender.DisposeAsync().ConfigureAwait(false);
         await _workReceiver.DisposeAsync().ConfigureAwait(false);
         await _signalSender.DisposeAsync().ConfigureAwait(false);

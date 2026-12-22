@@ -51,6 +51,17 @@ internal sealed class SharedTaskStatements(IOptions<DurableTasksOptions> options
         WHERE task_id = @task_id AND instance_id = @instance_id
         """;
 
+    // One statement, so the checks and the write are atomic: a concurrent input request sets the
+    // status first (STO-018), a move deletes the row, a claim by another instance changes it; in each
+    // case the predicate no longer holds when the row lock is granted and nothing changes.
+    private const string _requeueTask =
+        """
+        UPDATE mcptasks.active_tasks
+        SET status = 'queued', instance_id = NULL, claimed_at = NULL
+        WHERE task_id = @task_id AND instance_id = @instance_id AND status = 'working'
+          AND NOT EXISTS (SELECT 1 FROM mcptasks.input_requests r WHERE r.task_id = @task_id)
+        """;
+
     private const string _insertInputRequest =
         """
         INSERT INTO mcptasks.input_requests (request_id, task_id, request)
@@ -190,6 +201,22 @@ internal sealed class SharedTaskStatements(IOptions<DurableTasksOptions> options
             }
 
             Add(command, "@message", DbType.String, statusMessage);
+            Add(command, "@task_id", DbType.Guid, taskId);
+            Add(command, "@instance_id", DbType.Guid, instanceId);
+            cancellationToken.ThrowIfCancellationRequested();
+            return await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false) > 0;
+        }
+    }
+
+    public async Task<bool> RequeueTaskAsync(
+        DbConnection connection,
+        Guid taskId,
+        Guid instanceId,
+        CancellationToken cancellationToken)
+    {
+        var command = CreateCommand(connection, _requeueTask);
+        await using (command.ConfigureAwait(false))
+        {
             Add(command, "@task_id", DbType.Guid, taskId);
             Add(command, "@instance_id", DbType.Guid, instanceId);
             cancellationToken.ThrowIfCancellationRequested();

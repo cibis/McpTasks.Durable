@@ -26,7 +26,10 @@ internal sealed class ExecutionHarness : IAsyncDisposable
     private readonly List<Gate> _gates = [];
     private readonly List<TaskCompletionSource> _pending = [];
 
-    public ExecutionHarness(Action<DurableTasksOptions>? configure = null, bool withCallback = true)
+    public ExecutionHarness(
+        Action<DurableTasksOptions>? configure = null,
+        bool withCallback = true,
+        IMcpTasksTracing? tracing = null)
     {
         Time = new FakeTimeProvider();
         Log = new CallLog(Time);
@@ -47,6 +50,7 @@ internal sealed class ExecutionHarness : IAsyncDisposable
         services.AddSingleton<IInstanceState>(State);
         Metrics = new FakeMetrics(Log);
         services.AddSingleton<IMcpTasksMetrics>(Metrics);
+        services.AddSingleton<IMcpTasksTracing>(tracing ?? new FakeTracing());
         services.AddSingleton<ITaskToolInvoker>(Invoker);
         if (withCallback)
         {

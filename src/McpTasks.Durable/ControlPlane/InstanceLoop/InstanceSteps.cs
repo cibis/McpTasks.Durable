@@ -25,6 +25,7 @@ internal sealed partial class InstanceSteps(
     ClaimWindow claims,
     AdmissionStatistics statistics,
     IMcpTasksMetrics metrics,
+    IMcpTasksTracing tracing,
     TimeProvider timeProvider,
     IOptions<DurableTasksOptions> options,
     ILogger<InstanceLoopWorker> logger)
@@ -101,6 +102,11 @@ internal sealed partial class InstanceSteps(
         return new PollOutcome(notTaken, owned.Count);
     }
 
+    /// <summary>The number of tasks a claim asks for: min(free slots, <c>ClaimBatchSize</c>, 16).</summary>
+    /// <remarks>CTL-024, CTL-054</remarks>
+    public int ClaimLimit(int freeSlots) =>
+        Math.Min(freeSlots, Math.Min(options.Value.ClaimBatchSize, MaxClaimBatchSize));
+
     /// <summary>
     /// Runs the claim for <paramref name="tools"/> and starts the claimed tasks; fences the instance
     /// when its row is no longer active.
@@ -114,21 +120,38 @@ internal sealed partial class InstanceSteps(
         int freeSlots,
         CancellationToken cancellationToken)
     {
-        var result = await storage.Dialect
-            .ClaimAsync(
-                connection,
-                instanceId,
-                tools,
-                Math.Min(freeSlots, Math.Min(options.Value.ClaimBatchSize, MaxClaimBatchSize)),
-                cancellationToken)
-            .ConfigureAwait(false);
+        // One span for the one claim statement, whoever calls: polling loop, broker coordinator (TEL-013).
+        using var span = tracing.StartClaim(instanceId.ToString());
+        ClaimResult result;
+        try
+        {
+            result = await storage.Dialect
+                .ClaimAsync(
+                    connection,
+                    instanceId,
+                    tools,
+                    ClaimLimit(freeSlots),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            tracing.SetInfrastructureFailure(span);
+            throw;
+        }
+
         state.MarkDatabaseReachable();
 
         if (!result.InstanceActive)
         {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
             state.TryFence(instanceId, FenceReason.Reaped);
             return 0;
         }
+
+        tracing.SetOutcome(span, result.Tasks.Count > 0
+            ? McpTasksTelemetry.Outcomes.Ok
+            : McpTasksTelemetry.Outcomes.NoEffect);
 
         claims.Record(result.Tasks.Count);
         foreach (var task in result.Tasks)

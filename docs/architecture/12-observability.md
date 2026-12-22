@@ -24,9 +24,34 @@ users report them. OpenTelemetry metrics and traces.
 | `mcptasks.cleaner.backlog` | gauge | Finished rows past `delete_after` (L7). |
 | `mcptasks.cache.hits` / `.misses` | counter | Finished-task cache effectiveness. |
 
+All metrics come from one `Meter`, `McpTasks` (enable it with `AddMeter("McpTasks")`, TEL-001). A series is kept
+by the instance that counted it. When an instance exits, for example after a drain, its counters leave with it
+unless the host pushes metrics (OTLP) and flushes at shutdown: a pull-based scrape cannot read the `drained`
+count of an instance that is gone. Crashed work is seen by the survivors (`instance_dead`, `instances_reaped`).
+
 Console logs are not a substitute for these metrics: on Azure Container Apps with Log Analytics, about a
 quarter of the console lines can be lost under a burst, and the first ingestion of a new workspace
 can lag for a long time. Alert on metrics; use logs for diagnosis only.
+
+## 12.0 Traces
+
+One `ActivitySource`, `McpTasks` (enable it with `AddSource("McpTasks")`), with one span per operation
+(TEL-010, TEL-013 to TEL-017). Instances are tied together by the attribute `mcptasks.task.id`, not by a
+trace context stored with the task: a trace backend shows one trace per operation on one instance, and
+a task is followed across instances by searching for its id.
+
+| Span | Kind | Where |
+|---|---|---|
+| `mcptasks.call` | server | the accepted `tools/call` (admission and enqueue) |
+| `mcptasks.get`, `.update`, `.cancel` | server | the task handlers |
+| `mcptasks.claim` | internal | each claim statement |
+| `mcptasks.execute` | internal | from the start of the tool to the final move |
+| `mcptasks.move` | internal | the final move, a child of `execute` |
+| `mcptasks.signal.send`, `.signal.receive` | producer, consumer | broker signals |
+
+Span status is an error only for infrastructure failures, never for tool errors, cancels, refusals or
+a missing task (the same meaning as the `terminal` metric). Attributes never carry payloads, arguments,
+results, answers, user subject or issuer, or exception text. When nothing listens, no span is created.
 
 ## 12.1 Suggested alerts
 

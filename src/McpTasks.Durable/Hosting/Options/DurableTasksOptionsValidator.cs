@@ -5,10 +5,12 @@ using Microsoft.Extensions.Options;
 namespace McpTasks.Durable.Hosting.Options;
 
 /// <summary>The rules on options that stop startup when broken.</summary>
-/// <remarks>HST-004, HST-011, HST-012, HST-033, HST-039</remarks>
+/// <remarks>HST-004, HST-011, HST-012, HST-033, HST-039, HST-051, HST-052</remarks>
 internal sealed class DurableTasksOptionsValidator : IValidateOptions<DurableTasksOptions>
 {
     private static readonly TimeSpan MaxFinishedRetention = TimeSpan.FromDays(30);
+    private const int MinPayloadBytes = 1024;
+    private const int MaxPayloadBytes = 16 * 1024 * 1024;
 
     public ValidateOptionsResult Validate(string? name, DurableTasksOptions options)
     {
@@ -49,6 +51,28 @@ internal sealed class DurableTasksOptionsValidator : IValidateOptions<DurableTas
         if (options.PreStopDelaySeconds < 0)
         {
             failures.Add($"Tasks: PreStopDelaySeconds ({options.PreStopDelaySeconds}) must not be negative.");
+        }
+
+        if (options.WriteRateLimitPerSecond < 1)
+        {
+            failures.Add($"Tasks: WriteRateLimitPerSecond ({options.WriteRateLimitPerSecond}) must be at least 1.");
+        }
+
+        if (options.WriteRateLimitBurst < 1)
+        {
+            failures.Add($"Tasks: WriteRateLimitBurst ({options.WriteRateLimitBurst}) must be at least 1.");
+        }
+
+        if (options.MaxArgumentsBytes is < MinPayloadBytes or > MaxPayloadBytes)
+        {
+            failures.Add(
+                $"Tasks: MaxArgumentsBytes ({options.MaxArgumentsBytes}) must be from {MinPayloadBytes} to {MaxPayloadBytes}.");
+        }
+
+        if (options.MaxAnswerBytes is < MinPayloadBytes or > MaxPayloadBytes)
+        {
+            failures.Add(
+                $"Tasks: MaxAnswerBytes ({options.MaxAnswerBytes}) must be from {MinPayloadBytes} to {MaxPayloadBytes}.");
         }
 
         for (var index = 0; index < options.AllowedOrigins.Count; index++)

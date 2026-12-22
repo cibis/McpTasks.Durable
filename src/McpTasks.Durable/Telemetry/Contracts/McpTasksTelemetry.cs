@@ -140,6 +140,81 @@ internal static class McpTasksTelemetry
         public const string Provider = "provider";
     }
 
+    /// <summary>The span names.</summary>
+    /// <remarks>TEL-013</remarks>
+    public static class Spans
+    {
+        /// <summary>The accepted <c>tools/call</c>.</summary>
+        public const string Call = "mcptasks.call";
+
+        /// <summary><c>tasks/get</c>.</summary>
+        public const string Get = "mcptasks.get";
+
+        /// <summary><c>tasks/update</c>.</summary>
+        public const string Update = "mcptasks.update";
+
+        /// <summary><c>tasks/cancel</c>.</summary>
+        public const string Cancel = "mcptasks.cancel";
+
+        /// <summary>A claim.</summary>
+        public const string Claim = "mcptasks.claim";
+
+        /// <summary>The execution of a task.</summary>
+        public const string Execute = "mcptasks.execute";
+
+        /// <summary>The final move.</summary>
+        public const string Move = "mcptasks.move";
+
+        /// <summary>Sending a signal.</summary>
+        public const string SignalSend = "mcptasks.signal.send";
+
+        /// <summary>Receiving a signal.</summary>
+        public const string SignalReceive = "mcptasks.signal.receive";
+    }
+
+    /// <summary>The span attribute keys. Distinct from the metric attributes (TEL-002).</summary>
+    /// <remarks>TEL-013</remarks>
+    public static class SpanAttributes
+    {
+        /// <summary>The task ID; ties the spans of different instances together.</summary>
+        public const string TaskId = "mcptasks.task.id";
+
+        /// <summary>The tool name.</summary>
+        public const string ToolName = "mcptasks.tool.name";
+
+        /// <summary>The terminal status of the task.</summary>
+        public const string Status = "mcptasks.task.status";
+
+        /// <summary>The terminal reason, or the rejection reason.</summary>
+        public const string Reason = "mcptasks.task.reason";
+
+        /// <summary>The instance ID.</summary>
+        public const string InstanceId = "mcptasks.instance.id";
+
+        /// <summary>See <see cref="Outcomes"/>.</summary>
+        public const string Outcome = "mcptasks.outcome";
+    }
+
+    /// <summary>The values of <c>mcptasks.outcome</c>.</summary>
+    /// <remarks>TEL-016</remarks>
+    public static class Outcomes
+    {
+        /// <summary>The operation did what was asked.</summary>
+        public const string Ok = "ok";
+
+        /// <summary>Refused at the edge (admission, rate limit, shedding, fenced); the reason is a <see cref="RejectionReasons"/> value.</summary>
+        public const string Rejected = "rejected";
+
+        /// <summary>The task does not exist (or is not the caller's).</summary>
+        public const string NotFound = "not_found";
+
+        /// <summary>The operation had no effect because the task state or ownership had changed (lost move, claim of nothing, task already terminal).</summary>
+        public const string NoEffect = "no_effect";
+
+        /// <summary>An infrastructure failure (database, broker).</summary>
+        public const string Error = "error";
+    }
+
     /// <summary>The values of <c>state</c> on <c>mcptasks.tasks.active</c>.</summary>
     /// <remarks>TEL-002</remarks>
     public static class States

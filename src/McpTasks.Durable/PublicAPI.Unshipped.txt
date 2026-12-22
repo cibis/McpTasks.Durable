@@ -58,6 +58,14 @@ McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxQueuedTasks.get -> int
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxQueuedTasks.set -> void
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxResultBytes.get -> int
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxResultBytes.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxArgumentsBytes.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxArgumentsBytes.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxAnswerBytes.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxAnswerBytes.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.WriteRateLimitBurst.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.WriteRateLimitBurst.set -> void
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.WriteRateLimitPerSecond.get -> int
+McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.WriteRateLimitPerSecond.set -> void
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxWaitingTasks.get -> int
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MaxWaitingTasks.set -> void
 McpTasks.Durable.Hosting.Contracts.DurableTasksOptions.MediumRunPollInterval.get -> System.TimeSpan

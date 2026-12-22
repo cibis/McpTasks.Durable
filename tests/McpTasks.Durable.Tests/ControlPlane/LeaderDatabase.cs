@@ -21,6 +21,7 @@ internal sealed class LeaderDatabase : IAsyncDisposable
     private Guid? _otherLeader;
     private bool _selfLive = true;
     private DateTimeOffset? _earliestDeleteAfter;
+    private string[] _staleTools = [];
 
     public LeaderDatabase(Action<DurableTasksOptions>? configure = null)
     {
@@ -38,6 +39,14 @@ internal sealed class LeaderDatabase : IAsyncDisposable
         Plane.Control.OnReadLiveInstances = ReadLive;
         Plane.Control.OnReadUnfinishedTasks = ReadPage;
         Plane.Control.OnReadUnfinishedTask = ReadTask;
+        Plane.Control.OnReadStaleQueuedTools = _ =>
+        {
+            OnStaleRead();
+            lock (_gate)
+            {
+                return new StaleQueuedTools([.. _staleTools], Now);
+            }
+        };
         Plane.Control.OnReadEarliestDeleteAfter = () =>
         {
             lock (_gate)
@@ -59,6 +68,21 @@ internal sealed class LeaderDatabase : IAsyncDisposable
 
     /// <summary>Runs before a read of one task returns; may throw.</summary>
     public Action<Guid> OnTaskRead { get; set; } = static _ => { };
+
+    /// <summary>Runs before a read of the stale queued tools returns; may throw.</summary>
+    public Action OnStaleRead { get; set; } = static () => { };
+
+    /// <summary>The tool names the read of the stale queued tools (STO-061) returns.</summary>
+    public string[] StaleTools
+    {
+        set
+        {
+            lock (_gate)
+            {
+                _staleTools = value;
+            }
+        }
+    }
 
     /// <summary>The fake monotonic timestamp at which the database's clock shows <paramref name="time"/>.</summary>
     public long At(DateTimeOffset time) => Plane.After(_start, time - Epoch);

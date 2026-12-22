@@ -116,6 +116,19 @@ public sealed class DurableTasksOptions
     /// <remarks>HST-010</remarks>
     public int GetRateLimitBurst { get; set; } = 20;
 
+    /// <summary>
+    /// The sustained <c>tasks/update</c> and <c>tasks/cancel</c> calls per second allowed per owner on one
+    /// instance, both together in one bucket, apart from the <c>tasks/get</c> bucket. At least 1.
+    /// </summary>
+    /// <remarks>HST-010, HST-051</remarks>
+    public int WriteRateLimitPerSecond { get; set; } = 5;
+
+    /// <summary>
+    /// The <c>tasks/update</c> and <c>tasks/cancel</c> burst allowed per owner on one instance. At least 1.
+    /// </summary>
+    /// <remarks>HST-010, HST-051</remarks>
+    public int WriteRateLimitBurst { get; set; } = 20;
+
     /// <summary>The shortest time between status-message writes of one task without a state change.</summary>
     /// <remarks>HST-010</remarks>
     public TimeSpan StatusMessageInterval { get; set; } = TimeSpan.FromSeconds(15);
@@ -201,6 +214,21 @@ public sealed class DurableTasksOptions
     /// </summary>
     /// <remarks>HST-010, EXE-032</remarks>
     public int MaxResultBytes { get; set; } = 1024 * 1024;
+
+    /// <summary>
+    /// The largest stored request of a task-augmented <c>tools/call</c> (the <c>params</c>, with the tool
+    /// arguments), in bytes of UTF-8 JSON before protection. A larger request is refused and no task is
+    /// created. From 1 KiB to 16 MiB. The largest HTTP request body the server buffers is this plus 64 KiB.
+    /// </summary>
+    /// <remarks>HST-010, HST-052</remarks>
+    public int MaxArgumentsBytes { get; set; } = 1024 * 1024;
+
+    /// <summary>
+    /// The largest stored answer to an input request of a task (<c>tasks/update</c>), in bytes of UTF-8
+    /// JSON. A larger answer is refused and the task is unchanged. From 1 KiB to 16 MiB.
+    /// </summary>
+    /// <remarks>HST-010, HST-052</remarks>
+    public int MaxAnswerBytes { get; set; } = 256 * 1024;
 
     /// <summary>The time to live of a task.</summary>
     /// <remarks>HST-010</remarks>

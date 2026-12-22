@@ -118,6 +118,19 @@ internal sealed class FakeControlStatements(CallLog log) : IControlStatements
     public Func<EarliestDeleteAfter> OnReadEarliestDeleteAfter { get; set; } =
         static () => new EarliestDeleteAfter(null, DateTimeOffset.UnixEpoch);
 
+    /// <summary>The stale queued tools; gets the minimum age. None by default.</summary>
+    public Func<TimeSpan, StaleQueuedTools> OnReadStaleQueuedTools { get; set; } =
+        static _ => new StaleQueuedTools([], DateTimeOffset.UnixEpoch);
+
+    public Task<StaleQueuedTools> ReadStaleQueuedToolsAsync(
+        DbConnection connection,
+        TimeSpan minAge,
+        CancellationToken cancellationToken)
+    {
+        log.Record(Calls.ReadStaleQueuedTools, connection, minAge);
+        return Task.FromResult(OnReadStaleQueuedTools(minAge));
+    }
+
     public Task<LiveInstances> ReadLiveInstancesAsync(DbConnection connection, CancellationToken cancellationToken)
     {
         log.Record(Calls.ReadLiveInstances, connection);

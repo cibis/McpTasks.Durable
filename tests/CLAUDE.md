@@ -8,11 +8,12 @@ Test sessions cannot read implementation under `src/` or `samples/`; they see sp
 | `McpTasks.Durable.Tests/` | tests | Unit tests per core module (folders `Hosting/`, `Protocol/`, `Storage/`, `Execution/`, `ControlPlane/`, `Telemetry/`) | `docs/specs/<module>.md` + that module's `Contracts/README.md` |
 | `McpTasks.Durable.PostgreSql.Tests/` | tests | Conformance suite on PostgreSQL + PG-* rows | `docs/specs/postgresql.md`, `docs/specs/conformance.md` |
 | `McpTasks.Durable.SqlServer.Tests/` | tests | Conformance suite on SQL Server + SQL-* rows | `docs/specs/sqlserver.md`, `docs/specs/conformance.md` |
+| `McpTasks.Durable.AzureServiceBus.Tests/` | servicebus | The Service Bus signal broker (SBR-*, HST-045). Azure only: every class carries `Category=Azure`, and every test is skipped without `MCPTASKS_SERVICEBUS_NAMESPACE` | `docs/specs/servicebus.md` |
 | `McpTasks.SystemTests/` | system-tests | Chaos CH-01…16, load LT-L1…L8 | `McpTasks.SystemTests/CLAUDE.md` |
 | `McpTasks.AuthenticatedSample.Tests/` | system-tests | The authenticated sample server (`samples/McpTasks.Sample.Authenticated`): rejection cases and owner isolation with real signed tokens from a local issuer; black-box over HTTP; the same tests also run in broker mode (in-memory broker locally, real Service Bus on Azure) | `docs/specs/reference.md` (authentication rows), the sample's README |
 
 Unit tests and provider tests may use internal contracts (the core grants `InternalsVisibleTo` to
-the unit test project and both provider test projects), but only the types in `Contracts/` folders
+the unit test project, both provider test projects and the Service Bus test project), but only the types in `Contracts/` folders
 — never other internal types. Provider tests (`Provider/`) drive the Storage contracts. Fakes of
 contracts live in `McpTasks.Durable.Tests/Fakes/`.
 
@@ -44,7 +45,7 @@ goes in each project's `Database/` helpers.
   and at most 6 databases are allowed per run; each group has a `name` and `classes`) are the
   jobs of the Azure run, each in a process of its own (never together with the `Conformance` classes), `ownServer` the classes whose tests are all Own. Every test class outside
   `Conformance/` with a test that is not Own is in exactly one group; `AzureGroupsTests` fails when the file
-  and the classes disagree (it needs no database). Its durations are estimates until the first Azure run.
+  and the classes disagree (it needs no database). The durations in it are estimates.
   The CI scripts in `eng/azure/` read it (`docs/specs/cloud.md`).
 
 Run a group locally against a container (`dotnet build` first; substitute the group's classes):
@@ -101,7 +102,7 @@ is linked from `McpTasks.Durable.SqlServer.Tests/Database/`), the sample's own `
 mode; unset: the PostgreSQL container). The Keycloak tests (manual workflow) run in broker mode with the in-memory
 broker only and never on Azure.
 
-On Azure only the tests with the trait `Broker=Real` run (about 49; the project then starts no Docker container and no child process):
+On Azure only the tests with the trait `Broker=Real` run (the project then starts no Docker container and no child process):
 filter `--filter-trait "Broker=Real"`, with all three variables set. The identity needs Service Bus data roles on the namespace.
 
 ## Commands

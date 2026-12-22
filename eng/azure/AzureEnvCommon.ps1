@@ -211,6 +211,24 @@ function Save-EnvSecrets {
     return $how
 }
 
+# The three values the load measurement needs from the secrets file of a hosting environment with Service Bus.
+# A missing one is named (names only, never values) with the top-level key names of the file.
+function Read-LoadSecrets {
+    param([string]$Path)
+    $s = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    $keys = @($s.PSObject.Properties.Name)
+    $sb = $s.PSObject.Properties['serviceBus']; $ad = $s.PSObject.Properties['appDatabase']
+    $r = [ordered]@{
+        BaseUrl = if ($s.PSObject.Properties['baseUrl']) { [string]$s.baseUrl } else { '' }
+        AppNs   = if ($sb -and $sb.Value.PSObject.Properties['appNamespace']) { [string]$sb.Value.appNamespace } else { '' }
+        Conn    = if ($ad -and $ad.Value.PSObject.Properties['connectionString']) { [string]$ad.Value.connectionString } else { '' }
+        SqlName = if ($s.PSObject.Properties['server']) { ([string]$s.server).Split('.')[0] } else { '' }
+    }
+    $missing = @(@{ N = 'baseUrl'; V = $r.BaseUrl }, @{ N = 'serviceBus.appNamespace'; V = $r.AppNs }, @{ N = 'appDatabase.connectionString'; V = $r.Conn } | Where-Object { -not $_.V } | ForEach-Object { $_.N })
+    if ($missing.Count -gt 0) { throw "The secrets file lacks: $($missing -join ', '). Top-level keys present: $($keys -join ', ')." }
+    return $r
+}
+
 # The copy-paste lines that read the file (PowerShell). The connection string never appears in the console.
 function Get-EnvLoadCommands {
     param([string]$Path, [int]$Count = 1)
@@ -286,8 +304,9 @@ function Set-EnvSubscription {
 # ---- prerequisites -------------------------------------------------------------------------------------------
 
 # -Registry: the build route (no -Image) also needs Microsoft.ContainerRegistry.
-function Get-EnvRequiredProviders([string]$ProfileName, [switch]$Registry, [switch]$ServiceBus) {
+function Get-EnvRequiredProviders([string]$ProfileName, [switch]$Registry, [switch]$ServiceBus, [switch]$Monitoring) {
     $p = @('Microsoft.Sql')
+    if ($Monitoring) { $p += 'Microsoft.Insights' }   # Application Insights, action group, alert rules (CLD-077)
     if ($ProfileName -eq 'hosting') { $p += @('Microsoft.App', 'Microsoft.OperationalInsights', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity') }
     if ($Registry) { $p += 'Microsoft.ContainerRegistry' }
     if ($ServiceBus) { $p += 'Microsoft.ServiceBus' }
@@ -402,12 +421,12 @@ function Get-PermissionAdvice {
 # Checks what Start needs. Returns { Account; Errors; Warnings }. With -DryRun it prints the az commands it would run
 # and calls nothing. Errors stop Start; warnings are printed.
 function Test-EnvPrerequisites {
-    param([string]$ProfileName, [string]$Subscription = '', [switch]$DryRun, [switch]$Registry, [switch]$ServiceBus)
+    param([string]$ProfileName, [string]$Subscription = '', [switch]$DryRun, [switch]$Registry, [switch]$ServiceBus, [switch]$Monitoring)
     $errors = @(); $warnings = @()
     $account = Get-EnvAccount -Subscription $Subscription -DryRun:$DryRun
     $bicep = Invoke-AzProbe -Arguments @('bicep', 'version') -DryRun:$DryRun
     if ($bicep.Exit -ne 0) { $errors += 'Bicep is not available to the Azure CLI: run `az bicep install` (the template is compiled by az).' }
-    foreach ($ns in Get-EnvRequiredProviders $ProfileName -Registry:$Registry -ServiceBus:$ServiceBus) {
+    foreach ($ns in Get-EnvRequiredProviders $ProfileName -Registry:$Registry -ServiceBus:$ServiceBus -Monitoring:$Monitoring) {
         $p = Invoke-AzProbe -DryRun:$DryRun -Arguments @('provider', 'show', '--namespace', $ns, '--query', 'registrationState', '--output', 'tsv')
         if (-not $DryRun -and $p.Output -ne 'Registered') {
             $errors += "Resource provider $ns is not registered (state: $(if ($p.Output) { $p.Output } else { 'unknown' })): run `az provider register --namespace $ns --wait` (needs Contributor)."
@@ -668,7 +687,7 @@ function Get-ParityDefinition {
     $g = @($Groups)
     if ($g.Count -lt 1 -or $g.Count -gt 4) { throw "The full stage needs 1 to 4 groups (cost rule), not $($g.Count)." }
     return [pscustomobject]@{
-        Tier = $Tier; Profile = 'hosting'; Databases = 1 + $g.Count; Sku = 'S2'; ServiceBus = ($Tier -eq 'broker')
+        Tier = $Tier; Profile = 'hosting'; Databases = 1 + $g.Count; Sku = 'S2'; ServiceBus = ($Tier -eq 'broker'); Monitoring = $true   # the parity tier is the production-like one: monitoring on (CLD-077)
         Groups = $g; ExpiresHours = 4; RunHours = 3; RoleWait = ($Tier -eq 'broker')
     }
 }

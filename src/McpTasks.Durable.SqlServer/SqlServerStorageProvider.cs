@@ -47,6 +47,11 @@ internal sealed class SqlServerStorageProvider : ITaskStorageProvider
     public string UtcNowSql => "SYSUTCDATETIME()";
 
     /// <inheritdoc />
+    /// <remarks>STO-061</remarks>
+    public string SubtractSecondsSql(string timeSql, string secondsParameter) =>
+        $"DATEADD(second, -{secondsParameter}, {timeSql})";
+
+    /// <inheritdoc />
     /// <remarks>STO-032, STO-046, SQL-006</remarks>
     public async ValueTask<DbConnection> OpenConnectionAsync(
         ConnectionPlane plane,

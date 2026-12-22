@@ -25,7 +25,10 @@ Load only what the task needs. Start from the question you have.
 | See the live instances and tasks of an Azure environment (read-only login, board on 127.0.0.1) | [../deploy/azure/SETUP.md](../deploy/azure/SETUP.md) section 22, scripts `eng/azure/Show-AzureBoard.ps1` and `Start-AzureEnv.ps1 -WithBoard` (CLD-060 to CLD-064); the board itself in [../samples/McpTasks.RuntimeBoard/README.md](../samples/McpTasks.RuntimeBoard/README.md) |
 | Where each deployment lives and what is written | [../deploy/README.md](../deploy/README.md) (Compose, Azure), [../deploy/compose/README.md](../deploy/compose/README.md) |
 | Known issues, limits and what is not built or verified | [known-issues.md](known-issues.md) |
-| User-facing guides (written: getting started, PostgreSQL, SQL Server, authentication, data protection; the rest planned) | [guides/README.md](guides/README.md) |
+| What to monitor and alert on, and how to export metrics and traces (OTLP, Azure Monitor) | [guides/monitoring.md](guides/monitoring.md) |
+| How a tool reports progress, asks the user a question and receives the answer | [guides/getting-started.md](guides/getting-started.md), [guides/input-requests.md](guides/input-requests.md) |
+| Server wiring: Data Protection, allowed origins, retries, refusals in the server log | [guides/server-wiring.md](guides/server-wiring.md) |
+| User-facing guides (written: getting started, PostgreSQL, SQL Server, authentication, data protection, signal broker, monitoring; the rest planned) | [guides/README.md](guides/README.md) |
 | What each published package contains, what changed | [../CHANGELOG.md](../CHANGELOG.md), [../src/NUGET-README.md](../src/NUGET-README.md) |
 
 Precedence when documents disagree: **spec > contract README > architecture > decision**. A

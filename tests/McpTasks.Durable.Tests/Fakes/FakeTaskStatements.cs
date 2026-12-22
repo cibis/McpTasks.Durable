@@ -108,6 +108,31 @@ internal sealed class FakeTaskStatements(CallLog log) : ITaskStatements
         return Task.FromResult(OnCountQueued(ownerIssuer, ownerSubject));
     }
 
+    /// <summary>Gets the task id and the instance id. Every task is requeued by default (STO-060).</summary>
+    public Func<Guid, Guid, bool> OnRequeueTask { get; set; } = static (_, _) => true;
+
+    /// <summary>When set, replaces <see cref="OnRequeueTask"/>; may block or throw.</summary>
+    public Func<Guid, Guid, Task<bool>>? OnRequeueTaskAsync { get; set; }
+
+    /// <summary>The requeues asked for (task, instance), oldest first.</summary>
+    public IReadOnlyList<(Guid TaskId, Guid InstanceId, ConnectionPlane Plane)> Requeues =>
+    [
+        .. log.Of(Calls.RequeueTask)
+            .Select(c => (c.Argument<Guid>(0), c.Argument<Guid>(1), c.Argument<ConnectionPlane>(2))),
+    ];
+
+    public Task<bool> RequeueTaskAsync(
+        DbConnection connection,
+        Guid taskId,
+        Guid instanceId,
+        CancellationToken cancellationToken)
+    {
+        log.Record(Calls.RequeueTask, taskId, instanceId, ((FakeDbConnection)connection).Plane);
+        return OnRequeueTaskAsync is { } hook
+            ? hook(taskId, instanceId)
+            : Task.FromResult(OnRequeueTask(taskId, instanceId));
+    }
+
     public Task<bool> InsertInputRequestAsync(
         DbConnection connection,
         Guid taskId,

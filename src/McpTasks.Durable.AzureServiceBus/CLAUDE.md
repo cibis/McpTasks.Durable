@@ -27,8 +27,14 @@ to broker mode. Tested on Azure only; the tests belong to other modules.
 - Work is received with no prefetch: an instance takes a wake-up only when it asks (SBR-003).
 - Leader signals live 10 min; the `signals` queue TTL must not be shorter (SBR-008, SBR-010). The leader
   session is held while idle (no idle release) so only the holder receives (SBR-011).
+- Wake-ups are limited per tool (500 ms, 16 followers per send; `WakeUpLimiter`) and leader signals are
+  collected for 500 ms into one message (`LeaderMessageCollector`); both flush on dispose before the senders
+  close, and never send under their lock (SBR-013 to SBR-016).
+- The leader message format (`mcptasks.signals`) is read together with the old single-signal format; an old
+  receiver cannot read the new one, so instances are upgraded together (SBR-017). Leader handlers may run
+  twice for a signal (abandoned message): they must be idempotent.
 
 ## Layout
 Root only: `AzureServiceBusServiceCollectionExtensions` (registration), `AzureServiceBusBrokerOptions`,
 `AzureServiceBusSignalBroker`, `SignalSubscription` (instance session processor), `LeaderSubscription`
-(leader session: lock, renew, retry), `SignalMessages` (format), `Log`.
+(leader session: lock, renew, retry), `SignalMessages` (format), `WakeUpLimiter`, `LeaderMessageCollector` (time logic, `TimeProvider`), `Log`.

@@ -52,7 +52,7 @@ try {
 
     # The last two: only the developer environments and the broker tier use them (CLD-056, CLD-067);
     # registering a provider is free and grants nothing.
-    foreach ($ns in 'Microsoft.App', 'Microsoft.Sql', 'Microsoft.OperationalInsights', 'Microsoft.Consumption', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity', 'Microsoft.ContainerRegistry', 'Microsoft.ServiceBus') {
+    foreach ($ns in 'Microsoft.App', 'Microsoft.Sql', 'Microsoft.OperationalInsights', 'Microsoft.Consumption', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity', 'Microsoft.ContainerRegistry', 'Microsoft.ServiceBus', 'Microsoft.Insights') {
         Invoke-Az -DryRun:$dry -Arguments @('provider', 'register', '--namespace', $ns) | Out-Null
     }
 

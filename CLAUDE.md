@@ -2,10 +2,10 @@
 
 Durable, multi-instance MCP Tasks for .NET: a queue in PostgreSQL or SQL Server that instances
 claim from, crash detection, cross-instance cancellation, and an optional signal broker (Azure Service Bus) that replaces
-polling between instances. Five NuGet packages, published as 1.0.0-preview.2 (1.0.0-preview.1 had four; the template follows in a later preview). **Status: preview** — core, two providers, the broker (DD-14, DD-15), conformance suite, samples (server, authenticated, runtime board),
+polling between instances. Five NuGet packages, released as 1.0.0 (the template follows in a later release). **Status: 1.0.0** — core, two providers, the broker (DD-14, DD-15), conformance suite, samples (server, authenticated, runtime board),
 Compose, Inspector end-to-end tools and the Azure part (Bicep, scripts, on-demand developer environments,
 GitHub workflows, release pipeline). The `pr` workflow runs on every pull request; the Azure tiers (fast and full) have
-passed on a hosted runner, and the release pipeline (rehearsal, publish, verification of the published packages) has run there. The Azure tier `broker` runs from local scripts only (no workflow yet). The template is not written (`docs/known-issues.md`). Kubernetes is not supported (DD-11).
+passed on a hosted runner, and the release pipeline (rehearsal, publish, verification of the published packages) has run there. The Azure tier `broker` runs from local scripts only (no workflow yet). The parity runs (`eng/azure/Invoke-AzureParity.ps1`) pass the same fast, full and inspector stages on Azure SQL both without the broker and with it. The template is not written (`docs/known-issues.md`). Kubernetes is not supported (DD-11).
 
 ## Load the minimum (progressive discovery)
 

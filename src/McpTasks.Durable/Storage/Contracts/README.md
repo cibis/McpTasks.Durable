@@ -13,7 +13,7 @@ Owner: `storage`. Internal types, visible to the provider packages and unit test
 
 | Contract | Shape (prose) | Spec |
 |---|---|---|
-| `ITaskStorageProvider` | Implemented once per provider package. Exposes: the dialect; a connection factory per plane; startup checks returning `StartupCheckFinding`s (`StartupCheckSeverity` error or warning), never about the schema version; the expected and actual schema version (actual: null only when there is none, may be newer; Hosting alone compares them); `ApplySchemaAsync` (the `migrate` command: configured connection string with a login that may create the schema, all scripts in one transaction, idempotent, no change on a newer schema); `StorageDiagnostics` (`cleanup_debt`, `oldest_xact_age`); a provider name for telemetry; `OpenHeartbeatConnection()` and `Heartbeat(connection, transaction, instanceId, lease, claims15m)`, the synchronous heartbeat open and operation 5; `UtcNowSql`, the database-clock expression for shared statements. Only the last has a default (below). A control connection carries its limits: the server-side statement timeout and a client-side limit, stated by the provider, on the open and every round trip, without the caller setting a timeout. Schema scripts keep the previous version's statements working (STO-007). | STO-007, STO-030…037, STO-043, STO-044, STO-046 |
+| `ITaskStorageProvider` | Implemented once per provider package. Exposes: the dialect; a connection factory per plane; startup checks returning `StartupCheckFinding`s (`StartupCheckSeverity` error or warning), never about the schema version; the expected and actual schema version (actual: null only when there is none, may be newer; Hosting alone compares them); `ApplySchemaAsync` (the `migrate` command: configured connection string with a login that may create the schema, all scripts in one transaction, idempotent, no change on a newer schema); `StorageDiagnostics` (`cleanup_debt`, `oldest_xact_age`); a provider name for telemetry; `OpenHeartbeatConnection()` and `Heartbeat(connection, transaction, instanceId, lease, claims15m)`, the synchronous heartbeat open and operation 5; `UtcNowSql`, the database-clock expression for shared statements. `UtcNowSql` and `SubtractSecondsSql` have defaults (below). A control connection carries its limits: the server-side statement timeout and a client-side limit, stated by the provider, on the open and every round trip, without the caller setting a timeout. Schema scripts keep the previous version's statements working (STO-007). | STO-007, STO-030…037, STO-043, STO-044, STO-046 |
 | `ConnectionPlane` | enum: `Data` (main pool, 5 s timeout), `Heartbeat` (dedicated, non-pooled), `InstanceLoop`, `Leader` (2 s timeout each). `StatementTimeouts.For(plane, options)` gives the configured value; 5 s and 2 s are the defaults. | STO-032 |
 | `ITaskDialect` | Exactly thirteen operations, each one guarantee-carrying statement, async, taking a connection of the right plane: | STO-030 |
 
@@ -55,6 +55,7 @@ consumers are execution and protocol:
 | `ReadOutstandingInputRequestsAsync` | the unanswered input requests of this owner's active task (`OutstandingInputRequest`); used by `ITaskReader` | STO-024 |
 | `InsertInputRequestAsync` | owner-fenced: sets `input_required` and inserts the request; false if not owned | STO-018 |
 | `UpdateStatusAsync` | owner-fenced: status message, and status if given (never `Queued`) | STO-017 |
+| `RequeueTaskAsync(connection, taskId, instanceId, token)` → `Task<bool>` | returns a claimed, never started task to the queue: only a `working` task of this instance with no input request becomes `queued` with `instance_id` and `claimed_at` NULL (`queued_at` and the rest kept); true if a row changed, false (nothing changed) otherwise; never touches finished tasks | STO-060 |
 | `ReadAnswerAsync` | the answer of a delivered request, or null | STO-019 |
 | `ReadEndedTaskAsync` | `EndedTaskSummary` of a finished task, for the terminal callback | STO-019 |
 
@@ -73,9 +74,10 @@ limits apply (STO-046).
 | `ReadUnfinishedTasksAsync(connection, after, batchSize, token)` | Leader | `UnfinishedTasksPage`: active tasks of any owner after `after` (all when null) in the database's order of `task_id`, at most `batchSize` (1…1 000, otherwise `ArgumentOutOfRangeException`); a short page is the last; the database's now | STO-057 |
 | `ReadUnfinishedTaskAsync(connection, taskId, token)` | Leader | the task's active row as `UnfinishedTask` (id, tool name, `IsQueued`, `expires_at`), any owner; null when it has none | STO-058 |
 | `ReadEarliestDeleteAfterAsync(connection, token)` | Leader | `EarliestDeleteAfter`: the earliest `delete_after` of the finished tasks, past or future (null when none), and the database's now | STO-059 |
+| `ReadStaleQueuedToolsAsync(connection, minAge, token)` | Leader | `StaleQueuedTools`: the distinct tool names of the queued active tasks queued at least `minAge` ago on the database clock, in a stable order (empty when none), and the database's now; `minAge` is whole seconds 1…3 600, otherwise `ArgumentOutOfRangeException`; uses the claim index | STO-061 |
 
-The last four are the reads of the scheduled leader (broker mode). They take no lock and write
-nothing; the three that carry the database's now let the caller turn database times into delays
+The last five are the reads of the scheduled leader (broker mode). They take no lock and write
+nothing; the four that carry the database's now let the caller turn database times into delays
 without its own wall clock (STO-016).
 
 ### Cancelling a shared statement
@@ -121,6 +123,7 @@ makes the call on another dedicated thread.
 | Member | Default | A provider |
 |---|---|---|
 | `UtcNowSql` | `CURRENT_TIMESTAMP` | overrides it where that is not comparable with UTC columns (SQL Server: server local time) |
+| `SubtractSecondsSql(timeSql, secondsParameter)` | `(<time> - <param> * INTERVAL '1 second')` (PostgreSQL) | overrides it where that is not valid (SQL Server: `DATEADD(second, -<param>, <time>)`) (STO-061) |
 
 Every other member has no default: a provider, or a test double, implements it.
 

@@ -312,6 +312,124 @@ public sealed class LeaderReadTests(TestServer server) : IServerTests
         Assert.NotNull(earliest.DeleteAfter);
     }
 
+    // STO-061
+
+    [Fact]
+    [Trait("Req", "STO-061")]
+    [Trait("Req", "STO-016")]
+    public async Task ReadStaleQueuedTools_OldQueuedTasks_GiveDistinctToolsInToolNameOrderWithTheDatabasesNow()
+    {
+        await using var db = await CreateAsync(server);
+        foreach (var tool in new[] { "tool-c", "tool-a", "tool-c", "tool-b", "tool-a" })
+        {
+            var task = await db.EnqueueAsync(Alice, tool: tool);
+            await db.SetTimeAsync("active_tasks", "queued_at", -100, $"task_id = '{task}'");
+        }
+
+        var stale = await ReadStaleAsync(db, TimeSpan.FromSeconds(30));
+        var now = await db.NowAsync();
+
+        Assert.Equal(["tool-a", "tool-b", "tool-c"], stale.ToolNames);
+        Assert.InRange((now - stale.DatabaseNow.UtcDateTime).Duration(), TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-061")]
+    public async Task ReadStaleQueuedTools_NoQueuedTask_IsEmptyWithTheDatabasesNow()
+    {
+        await using var db = await CreateAsync(server);
+        var now0 = await db.NowAsync();
+
+        var stale = await ReadStaleAsync(db, TimeSpan.FromSeconds(30));
+
+        Assert.Empty(stale.ToolNames);
+        Assert.InRange((now0 - stale.DatabaseNow.UtcDateTime).Duration(), TimeSpan.Zero, TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    [Trait("Req", "STO-061")]
+    public async Task ReadStaleQueuedTools_WorkingFinishedAndTooYoungTasks_AreLeftOut()
+    {
+        await using var db = await CreateAsync(server);
+        var instance = await db.RegisterAsync();
+        var working = await db.ClaimNewAsync(instance);
+        await db.SetTimeAsync("active_tasks", "queued_at", -100, $"task_id = '{working}'");
+        var finished = await db.ClaimNewAsync(instance);
+        await db.MoveAsync(finished);
+        var young = await db.EnqueueAsync(Alice, tool: "tool-young");
+        var old = await db.EnqueueAsync(Bob, tool: "tool-old");
+        await db.SetTimeAsync("active_tasks", "queued_at", -100, $"task_id = '{old}'");
+
+        var stale = await ReadStaleAsync(db, TimeSpan.FromSeconds(30));
+
+        Assert.Equal(["tool-old"], stale.ToolNames);
+        Assert.NotEqual(young, old);
+    }
+
+    [Fact]
+    [Trait("Req", "STO-061")]
+    public async Task ReadStaleQueuedTools_AgeBetweenTheTaskAgeAndOneMore_OnlyTheSmallerAgeFindsIt()
+    {
+        await using var db = await CreateAsync(server);
+        var task = await db.EnqueueAsync(Alice, tool: "tool-x");
+        await db.SetTimeAsync("active_tasks", "queued_at", -100, $"task_id = '{task}'");
+
+        Assert.Equal(["tool-x"], (await ReadStaleAsync(db, TimeSpan.FromSeconds(60))).ToolNames);
+        Assert.Empty((await ReadStaleAsync(db, TimeSpan.FromSeconds(3_600))).ToolNames);
+    }
+
+    [Fact]
+    [Trait("Req", "STO-061")]
+    public async Task ReadStaleQueuedTools_OnAReadOnlySessionWithTheRowsLocked_AnswersWithoutLockingOrWriting()
+    {
+        await using var db = await CreateAsync(server);
+        var task = await db.EnqueueAsync(Alice, tool: "tool-x");
+        await db.SetTimeAsync("active_tasks", "queued_at", -100, $"task_id = '{task}'");
+        await using var holding = await db.BeginAsync();
+        await holding.LockRowsAsync("active_tasks");
+        await using var connection = await db.OpenReadOnlyLeaderAsync();
+
+        var stale = await db.Control.ReadStaleQueuedToolsAsync(connection, TimeSpan.FromSeconds(30), Token);
+
+        Assert.Equal(["tool-x"], stale.ToolNames);
+    }
+
+    [Theory]
+    [Trait("Req", "STO-061")]
+    [InlineData(0)]
+    [InlineData(-1_000)]
+    [InlineData(3_601_000)]
+    [InlineData(1_500)]
+    [InlineData(30_500)]
+    [InlineData(500)]
+    public async Task ReadStaleQueuedTools_AgeNotWholeSecondsFromOneTo3600_Throws(int milliseconds)
+    {
+        await using var db = await CreateAsync(server);
+        await using var connection = await db.OpenAsync(ConnectionPlane.Leader);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => db.Control.ReadStaleQueuedToolsAsync(connection, TimeSpan.FromMilliseconds(milliseconds), Token));
+    }
+
+    [Theory]
+    [Trait("Req", "STO-061")]
+    [InlineData(1)]
+    [InlineData(3_600)]
+    public async Task ReadStaleQueuedTools_AgeAtTheBounds_Answers(int seconds)
+    {
+        await using var db = await CreateAsync(server);
+
+        var stale = await ReadStaleAsync(db, TimeSpan.FromSeconds(seconds));
+
+        Assert.Empty(stale.ToolNames);
+    }
+
+    private static async Task<StaleQueuedTools> ReadStaleAsync(ProviderDatabase db, TimeSpan minAge)
+    {
+        await using var connection = await db.OpenAsync(ConnectionPlane.Leader);
+        return await db.Control.ReadStaleQueuedToolsAsync(connection, minAge, Token);
+    }
+
     private static async Task<LiveInstances> ReadLiveAsync(ProviderDatabase db)
     {
         await using var connection = await db.OpenAsync(ConnectionPlane.Leader);

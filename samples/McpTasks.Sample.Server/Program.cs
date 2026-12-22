@@ -3,6 +3,11 @@ using McpTasks.Durable.Hosting.Contracts;
 using McpTasks.Durable.PostgreSql;
 using McpTasks.Durable.SqlServer;
 using McpTasks.Sample.Server;
+using Azure.Monitor.OpenTelemetry.Exporter;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 
@@ -118,6 +123,45 @@ if (sample.TrustOwnerHeader)
 }
 
 builder.Services.AddSingleton<IMcpTaskTerminalCallback, TerminalTaskLogger>();
+
+// REF-041: optional export of the library's metrics and traces. Each exporter is added only when its
+// setting is non-blank; with neither set, OpenTelemetry is not registered and nothing changes.
+var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"];
+var appInsights = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"];
+var exportOtlp = !string.IsNullOrWhiteSpace(otlpEndpoint);
+var exportAzureMonitor = !string.IsNullOrWhiteSpace(appInsights);
+if (exportOtlp || exportAzureMonitor)
+{
+    builder.Services.AddOpenTelemetry()
+        .ConfigureResource(r => r
+            .AddService("mcp-server", serviceInstanceId: instance.Name))
+        .WithMetrics(m =>
+        {
+            m.AddMeter("McpTasks");
+            if (exportOtlp)
+            {
+                m.AddOtlpExporter();
+            }
+
+            if (exportAzureMonitor)
+            {
+                m.AddAzureMonitorMetricExporter(o => o.ConnectionString = appInsights!.Trim());
+            }
+        })
+        .WithTracing(t =>
+        {
+            t.AddSource("McpTasks");
+            if (exportOtlp)
+            {
+                t.AddOtlpExporter();
+            }
+
+            if (exportAzureMonitor)
+            {
+                t.AddAzureMonitorTraceExporter(o => o.ConnectionString = appInsights!.Trim());
+            }
+        });
+}
 
 if (sample.ExposeMetrics)
 {

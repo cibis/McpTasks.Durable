@@ -18,6 +18,11 @@
     <!-- REF-026: optional protection of the key ring with Azure Key Vault. -->
     <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" />
     <PackageReference Include="Azure.Identity" />
+    <!-- REF-041: optional export of metrics and traces (OTLP, Azure Monitor), off unless configured. -->
+    <!-- Versions are set here, not in Directory.Packages.props (repo-level file): only this sample uses them. -->
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" VersionOverride="1.22.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" VersionOverride="1.22.0" />
+    <PackageReference Include="Azure.Monitor.OpenTelemetry.Exporter" VersionOverride="1.10.0" />
   </ItemGroup>
 
 </Project>

@@ -65,23 +65,21 @@ param registryServer string = ''
 @description('Fully qualified Service Bus namespace (modules/service-bus.bicep). Not empty = the sample server runs with the signal broker (CLD-069).')
 param serviceBusNamespace string = ''
 
+@description('Name of the existing Log Analytics workspace (modules/log-workspace.bicep).')
 param workspaceName string = 'log-mcptasks'
+
+@secure()
+@description('Application Insights connection string (modules/monitoring.bicep, CLD-077). Empty = no export of metrics and traces. With a value the app gets it as a Container Apps secret and passes it to the sample server as APPLICATIONINSIGHTS_CONNECTION_STRING. It is wired from the output of the monitoring module, never written in a file.')
+param appInsightsConnectionString string = ''
+
 param environmentName string = 'cae-mcptasks'
 param appName string = 'ca-sample'
 param migrateJobName string = 'caj-migrate'
 
 var queueQuery = 'SELECT COUNT(*) FROM mcptasks.active_tasks WHERE status = N\'queued\''
 
-resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
   name: workspaceName
-  location: location
-  tags: tags
-  properties: {
-    sku: {
-      name: 'PerGB2018'
-    }
-    retentionInDays: 30
-  }
 }
 
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
@@ -131,6 +129,15 @@ var commonEnv = concat([
   }
 ], brokerEnv, azureIdentityEnv)
 
+// Metrics and traces to Application Insights (CLD-077, REF-041): the sample server exports only when the setting is
+// present. Only the serving app, not the migrate job.
+var monitoringEnv = empty(appInsightsConnectionString) ? [] : [
+  {
+    name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
+    secretRef: 'appinsights-connection'
+  }
+]
+
 var identity = {
   type: 'UserAssigned'
   userAssignedIdentities: {
@@ -165,7 +172,12 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           name: 'scaler-connection'
           value: scalerConnectionString
         }
-      ] : [])
+      ] : [], empty(appInsightsConnectionString) ? [] : [
+        {
+          name: 'appinsights-connection'
+          value: appInsightsConnectionString
+        }
+      ])
       ingress: {
         external: true
         targetPort: 8080
@@ -206,7 +218,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
               name: 'Sample__ExposeMetrics'
               value: 'true'
             }
-          ])
+          ], monitoringEnv)
           probes: [
             {
               type: 'Liveness'

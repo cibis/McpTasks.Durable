@@ -9,7 +9,7 @@ namespace McpTasks.Durable.ControlPlane.Leader;
 
 /// <summary>
 /// The scheduled leader of broker mode: instead of the 5 s cycle the leader keeps timers in memory
-/// (lease checks, task deadlines, wake-up checks, clean-up, safety scan) and learns of new instances
+/// (lease checks, task deadlines, the recurring wake-up check, clean-up, safety scan) and learns of new instances
 /// and queued tasks on the broker's leader channel. Every instance finds the leader with one read at
 /// each registration and again only at the current leader's lease end.
 /// </summary>
@@ -20,7 +20,8 @@ internal sealed partial class LeaderWorker
 
     // Timers on database times fire this long after them, so the database's own comparison agrees.
     private static readonly TimeSpan DueMargin = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan WakeUpCheckInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan WakeUpCheckInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan WakeUpCheckAge = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CleanupAtLeastEvery = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SafetyScanInterval = TimeSpan.FromMinutes(30);
 
@@ -134,7 +135,7 @@ internal sealed partial class LeaderWorker
         DueKind.Lease => CheckLeaseAsync(due.Id, instanceId, stop),
         DueKind.Reap => ReapDueAsync(instanceId, stop),
         DueKind.Deadline => ExpireDueAsync(due.Id, instanceId, stop),
-        DueKind.WakeUp => CheckQueuedAsync(due.Id, stop),
+        DueKind.WakeUp => CheckStaleQueuedAsync(stop),
         DueKind.PlanCleanup => PlanCleanupAsync(stop),
         DueKind.Cleanup => StartCleanerRun(),
         DueKind.Subscribe => SubscribeLeaderAsync(instanceId, stop),
@@ -227,7 +228,7 @@ internal sealed partial class LeaderWorker
                 Reached(page.DatabaseNow);
                 foreach (var task in page.Tasks)
                 {
-                    ScheduleTask(task.TaskId, task.ExpiresAt, task.IsQueued);
+                    ScheduleTask(task.TaskId, task.ExpiresAt);
                     after = task.TaskId;
                 }
             }
@@ -237,6 +238,7 @@ internal sealed partial class LeaderWorker
         }
 
         Schedule(DueKind.Scan, Guid.Empty, In(SafetyScanInterval));
+        Schedule(DueKind.WakeUp, Guid.Empty, In(WakeUpCheckInterval));
         if (_leaderSubscription is null)
         {
             Schedule(DueKind.Subscribe, Guid.Empty, _timeProvider.GetTimestamp());
@@ -303,40 +305,45 @@ internal sealed partial class LeaderWorker
         }
     }
 
-    // Every 30 s while a task is queued: a wake-up for its tool (CTL-063).
-    private async Task CheckQueuedAsync(Guid taskId, CancellationToken cancellationToken)
+    // Every 10 s while leading: one read of the tools with a task queued for 30 s or more, and one
+    // wake-up for each (CTL-063). A failed read or announce is logged only.
+    private async Task CheckStaleQueuedAsync(CancellationToken cancellationToken)
     {
-        UnfinishedTask? task;
-        var connection = await ConnectAsync(cancellationToken).ConfigureAwait(false);
-        await using (connection.ConfigureAwait(false))
-        {
-            task = await _statements.ReadUnfinishedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
-            _state.MarkDatabaseReachable();
-        }
-
-        if (task is null)
-        {
-            _dues.Remove(new Due(DueKind.Deadline, taskId));
-            return;
-        }
-
-        if (!task.IsQueued)
-        {
-            return;
-        }
-
-        Schedule(DueKind.WakeUp, taskId, In(WakeUpCheckInterval));
+        Schedule(DueKind.WakeUp, Guid.Empty, In(WakeUpCheckInterval));
+        StaleQueuedTools stale;
         try
         {
-            await _signals.AnnounceWorkAsync(task.ToolName, cancellationToken).ConfigureAwait(false);
+            var connection = await ConnectAsync(cancellationToken).ConfigureAwait(false);
+            await using (connection.ConfigureAwait(false))
+            {
+                stale = await _statements
+                    .ReadStaleQueuedToolsAsync(connection, WakeUpCheckAge, cancellationToken)
+                    .ConfigureAwait(false);
+                Reached(stale.DatabaseNow);
+            }
         }
-#pragma warning disable CA1031 // The next check announces again.
-        catch (Exception exception)
+#pragma warning disable CA1031 // The next check reads again.
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {
-            if (!cancellationToken.IsCancellationRequested)
+            LogStaleReadFailed(exception);
+            return;
+        }
+
+        foreach (var toolName in stale.ToolNames)
+        {
+            try
             {
-                LogAnnounceFailed(exception, task.ToolName);
+                await _signals.AnnounceWorkAsync(toolName, cancellationToken).ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // The next check announces again.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    LogAnnounceFailed(exception, toolName);
+                }
             }
         }
     }
@@ -430,7 +437,7 @@ internal sealed partial class LeaderWorker
                     Schedule(DueKind.Lease, signal.TaskId, now);
                     break;
                 case McpTaskSignalKind.TaskQueued when signal.ExpiresAt is { } expiresAt:
-                    ScheduleTask(signal.TaskId, expiresAt, isQueued: true);
+                    ScheduleTask(signal.TaskId, expiresAt);
                     break;
             }
         }
@@ -486,16 +493,11 @@ internal sealed partial class LeaderWorker
         }
     }
 
-    private void ScheduleTask(Guid taskId, DateTimeOffset expiresAt, bool isQueued)
+    private void ScheduleTask(Guid taskId, DateTimeOffset expiresAt)
     {
         if (_clock is not null)
         {
             Schedule(DueKind.Deadline, taskId, DueAt(expiresAt));
-        }
-
-        if (isQueued)
-        {
-            Schedule(DueKind.WakeUp, taskId, In(WakeUpCheckInterval));
         }
     }
 
@@ -575,6 +577,9 @@ internal sealed partial class LeaderWorker
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The leader could not be told that this instance started.")]
     private partial void LogRegistrationNotSent(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The leader could not read the stale queued tasks.")]
+    private partial void LogStaleReadFailed(Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The leader channel could not be subscribed to or closed.")]
     private partial void LogLeaderSubscribeFailed(Exception exception);

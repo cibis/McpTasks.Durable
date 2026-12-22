@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Diagnostics;
 using System.Text.Json;
 using McpTasks.Durable.ControlPlane.Contracts;
 using McpTasks.Durable.Execution.Contracts;
@@ -18,7 +19,7 @@ using ModelContextProtocol.Server;
 namespace McpTasks.Durable.Protocol.Handlers;
 
 /// <summary>A client's <c>tasks/get</c>, <c>tasks/update</c> and <c>tasks/cancel</c>.</summary>
-/// <remarks>PRO-011, PRO-020…026, PRO-030…033, PRO-040…043, PRO-073…075</remarks>
+/// <remarks>PRO-011, PRO-020…026, PRO-030…033, PRO-040…043, PRO-073…075, PRO-078, PRO-079, PRO-081, PRO-083</remarks>
 internal sealed class TaskRequests(
     IServiceProvider services,
     ITaskReader reader,
@@ -27,11 +28,13 @@ internal sealed class TaskRequests(
     ITaskExecutor executor,
     ICancellationRegistry cancellations,
     GetRateLimiter rateLimiter,
+    WriteRateLimiter writeRateLimiter,
     Refusals refusals,
     PollIntervals pollIntervals,
     CancelNotifier cancelNotifier,
     IOptions<DurableTasksOptions> options,
     IMcpTasksMetrics metrics,
+    IMcpTasksTracing tracing,
     IInstanceState instance,
     TimeProvider timeProvider,
     ILogger<TaskRequests> logger,
@@ -43,19 +46,35 @@ internal sealed class TaskRequests(
     /// <remarks>PRO-011, PRO-020, PRO-021, PRO-022</remarks>
     public async Task<McpTaskInfo?> GetAsync(MessageContext context, string taskId, CancellationToken cancellationToken)
     {
-        var owner = await RequestOwners.ResolveAsync(context, services, cancellationToken).ConfigureAwait(false);
-        if (!rateLimiter.TryAcquire(owner, out var retryAfterSeconds))
+        using var span = tracing.StartGet(taskId);
+        try
         {
-            throw refusals.RateLimited(retryAfterSeconds);
-        }
+            var owner = await RequestOwners.ResolveAsync(context, services, logger, cancellationToken)
+                .ConfigureAwait(false);
+            if (!rateLimiter.TryAcquire(owner, out var retryAfterSeconds))
+            {
+                tracing.SetOutcome(
+                    span,
+                    McpTasksTelemetry.Outcomes.Rejected,
+                    McpTasksTelemetry.RejectionReasons.RateLimited);
+                throw refusals.RateLimited(retryAfterSeconds);
+            }
 
-        if (!TaskIds.TryParse(taskId, out var id))
+            if (!TaskIds.TryParse(taskId, out var id))
+            {
+                tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NotFound);
+                return null;
+            }
+
+            var task = await reader.GetAsync(id, owner.Issuer, owner.Subject, cancellationToken).ConfigureAwait(false);
+            tracing.SetOutcome(span, task is null ? McpTasksTelemetry.Outcomes.NotFound : McpTasksTelemetry.Outcomes.Ok);
+            return task is null ? null : TaskInfos.From(id, task, pollIntervals);
+        }
+        catch (Exception exception) when (exception is not (McpProtocolException or OperationCanceledException))
         {
-            return null;
+            tracing.SetInfrastructureFailure(span);
+            throw;
         }
-
-        var task = await reader.GetAsync(id, owner.Issuer, owner.Subject, cancellationToken).ConfigureAwait(false);
-        return task is null ? null : TaskInfos.From(id, task, pollIntervals);
     }
 
     /// <summary>Stores the answers that are still wanted and hands the answered ones to Execution.</summary>
@@ -73,24 +92,70 @@ internal sealed class TaskRequests(
         IDictionary<string, InputResponse> responses,
         CancellationToken cancellationToken)
     {
-        var owner = await RequestOwners.ResolveAsync(context, services, cancellationToken).ConfigureAwait(false);
-        var (id, task) = await FindAsync(taskId, owner, cancellationToken).ConfigureAwait(false);
+        using var span = tracing.StartUpdate(taskId);
+        try
+        {
+            await UpdateCoreAsync(context, taskId, responses, span, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (McpProtocolException or OperationCanceledException))
+        {
+            tracing.SetInfrastructureFailure(span);
+            throw;
+        }
+    }
+
+    private async Task UpdateCoreAsync(
+        MessageContext context,
+        string taskId,
+        IDictionary<string, InputResponse> responses,
+        Activity? span,
+        CancellationToken cancellationToken)
+    {
+        var owner = await RequestOwners.ResolveAsync(context, services, logger, cancellationToken)
+            .ConfigureAwait(false);
+        RequireWriteToken(owner, "tasks/update", span);
+
+        // Before any database work (PRO-079); the message names the limit, not the keys.
+        if (responses.Count > ProtocolLimits.MaxAnswerKeys)
+        {
+            logger.TooManyAnswerKeys();
+            throw new McpProtocolException(
+                $"A tasks/update may carry at most {ProtocolLimits.MaxAnswerKeys} answers.",
+                McpErrorCode.InvalidParams);
+        }
+
+        var (id, task) = await FindAsync(taskId, owner, span, cancellationToken).ConfigureAwait(false);
         if (task is not ActiveTaskSnapshot active)
         {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
             return;
         }
 
-        var answers = new List<(string Key, Guid RequestId, InputResponse? Response)>(responses.Count);
+        // Keys that are not request IDs cost nothing (PRO-079). Sizes are checked before anything is written (PRO-081).
+        var maxAnswerBytes = options.Value.MaxAnswerBytes;
+        var answers = new List<(string Key, Guid RequestId, InputResponse? Response, byte[] Bytes)>(responses.Count);
         foreach (var (key, response) in responses)
         {
-            if (TaskIds.TryParse(key, out var requestId))
+            if (!TaskIds.TryParse(key, out var requestId))
             {
-                answers.Add((key, requestId, response));
+                continue;
             }
+
+            var bytes = response is null ? [] : JsonSerializer.SerializeToUtf8Bytes(response.RawValue);
+            if (bytes.Length > maxAnswerBytes)
+            {
+                logger.AnswerTooLarge();
+                throw new McpProtocolException(
+                    "An answer is larger than the allowed MaxAnswerBytes.",
+                    McpErrorCode.InvalidParams);
+            }
+
+            answers.Add((key, requestId, response, bytes));
         }
 
         if (answers.Count == 0)
         {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
             return;
         }
 
@@ -102,7 +167,7 @@ internal sealed class TaskRequests(
         {
             await RequireFittingAsync(connection, id, owner, answers, cancellationToken).ConfigureAwait(false);
 
-            foreach (var (_, requestId, response) in answers)
+            foreach (var (_, requestId, response, bytes) in answers)
             {
                 if (response is null)
                 {
@@ -116,7 +181,7 @@ internal sealed class TaskRequests(
                         requestId,
                         owner.Issuer,
                         owner.Subject,
-                        JsonSerializer.SerializeToUtf8Bytes(response.RawValue),
+                        bytes,
                         cancellationToken)
                     .ConfigureAwait(false);
                 if (outcome is AnswerWriteOutcome.Written or AnswerWriteOutcome.AlreadyAnswered)
@@ -133,9 +198,12 @@ internal sealed class TaskRequests(
             await NotifyOwnerAsync(
                     active.Row.InstanceId,
                     new McpTaskSignal(McpTaskSignalKind.Answered, id, requestId),
+                    span,
                     cancellationToken)
                 .ConfigureAwait(false);
         }
+
+        tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Ok);
     }
 
     /// <summary>
@@ -147,7 +215,7 @@ internal sealed class TaskRequests(
         DbConnection connection,
         Guid taskId,
         McpTaskOwner owner,
-        List<(string Key, Guid RequestId, InputResponse? Response)> answers,
+        List<(string Key, Guid RequestId, InputResponse? Response, byte[] Bytes)> answers,
         CancellationToken cancellationToken)
     {
         // Read for every active status: a request can be outstanding while the task is reported working.
@@ -155,7 +223,7 @@ internal sealed class TaskRequests(
             .ReadOutstandingInputRequestsAsync(connection, taskId, owner.Issuer, owner.Subject, cancellationToken)
             .ConfigureAwait(false);
         var requests = outstanding.ToDictionary(static request => request.RequestId, static request => request.Request);
-        foreach (var (key, requestId, response) in answers)
+        foreach (var (key, requestId, response, _) in answers)
         {
             if (requests.TryGetValue(requestId, out var request)
                 && AnswerCheck.Problem(request, response?.RawValue ?? default) is { } problem)
@@ -176,21 +244,44 @@ internal sealed class TaskRequests(
     /// <remarks>PRO-021, PRO-040, PRO-041, PRO-042, PRO-043, PRO-044, PRO-073</remarks>
     public async Task<bool> CancelAsync(MessageContext context, string taskId, CancellationToken cancellationToken)
     {
-        var owner = await RequestOwners.ResolveAsync(context, services, cancellationToken).ConfigureAwait(false);
-        var (id, task) = await FindAsync(taskId, owner, cancellationToken).ConfigureAwait(false);
+        using var span = tracing.StartCancel(taskId);
+        try
+        {
+            return await CancelCoreAsync(context, taskId, span, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (McpProtocolException or OperationCanceledException))
+        {
+            tracing.SetInfrastructureFailure(span);
+            throw;
+        }
+    }
+
+    private async Task<bool> CancelCoreAsync(
+        MessageContext context,
+        string taskId,
+        Activity? span,
+        CancellationToken cancellationToken)
+    {
+        var owner = await RequestOwners.ResolveAsync(context, services, logger, cancellationToken)
+            .ConfigureAwait(false);
+        RequireWriteToken(owner, "tasks/cancel", span);
+        var (id, task) = await FindAsync(taskId, owner, span, cancellationToken).ConfigureAwait(false);
         if (task is FinishedTaskSnapshot { Row.Status: TaskTerminalStatus.Cancelled } finished && BrokerMode)
         {
             // A repeated cancel, possibly after a failed send: send the signal again (PRO-073).
             await NotifyOwnerAsync(
                     finished.Row.InstanceId,
                     new McpTaskSignal(McpTaskSignalKind.Cancelled, id),
+                    span,
                     cancellationToken)
                 .ConfigureAwait(false);
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
             return false;
         }
 
         if (task is not ActiveTaskSnapshot active)
         {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
             return false;
         }
 
@@ -218,6 +309,7 @@ internal sealed class TaskRequests(
                 .ConfigureAwait(false);
             if (outcome != MoveOutcome.Moved)
             {
+                tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NoEffect);
                 return false;
             }
 
@@ -237,11 +329,13 @@ internal sealed class TaskRequests(
 
         if (!runningOnKnown)
         {
+            tracing.SetInfrastructureFailure(span);
             throw BrokerSignals.NotSent();
         }
 
-        await NotifyOwnerAsync(runningOn, new McpTaskSignal(McpTaskSignalKind.Cancelled, id), cancellationToken)
+        await NotifyOwnerAsync(runningOn, new McpTaskSignal(McpTaskSignalKind.Cancelled, id), span, cancellationToken)
             .ConfigureAwait(false);
+        tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Ok);
         return true;
     }
 
@@ -277,7 +371,11 @@ internal sealed class TaskRequests(
     /// </summary>
     /// <exception cref="McpProtocolException">The signal was not sent: a retryable error.</exception>
     /// <remarks>PRO-073, PRO-074, PRO-075</remarks>
-    private async Task NotifyOwnerAsync(Guid? runningOn, McpTaskSignal signal, CancellationToken cancellationToken)
+    private async Task NotifyOwnerAsync(
+        Guid? runningOn,
+        McpTaskSignal signal,
+        Activity? handlerSpan,
+        CancellationToken cancellationToken)
     {
         if (signals is not { IsEnabled: true } publisher
             || runningOn is not { } instanceId
@@ -294,9 +392,25 @@ internal sealed class TaskRequests(
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
+            tracing.SetInfrastructureFailure(handlerSpan);
             logger.SignalNotSent(signal.Kind.ToString(), signal.TaskId, instanceId, exception);
             throw BrokerSignals.NotSent();
         }
+    }
+
+    /// <summary>Takes a token of the owner's shared write bucket, or refuses the call before it reads anything.</summary>
+    /// <exception cref="McpProtocolException">The owner is above the rate: reason <c>rate_limited</c>.</exception>
+    /// <remarks>PRO-078</remarks>
+    private void RequireWriteToken(McpTaskOwner owner, string method, Activity? span)
+    {
+        if (writeRateLimiter.TryAcquire(owner, out var retryAfterSeconds))
+        {
+            return;
+        }
+
+        logger.WriteRateLimited(method);
+        tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.Rejected, McpTasksTelemetry.RejectionReasons.RateLimited);
+        throw refusals.WriteRateLimited(retryAfterSeconds);
     }
 
     /// <summary>The one "not found" of PRO-021, worded as the SDK words it for <c>tasks/get</c>.</summary>
@@ -306,14 +420,22 @@ internal sealed class TaskRequests(
     private async Task<(Guid Id, TaskSnapshot Task)> FindAsync(
         string taskId,
         McpTaskOwner owner,
+        Activity? span,
         CancellationToken cancellationToken)
     {
         if (!TaskIds.TryParse(taskId, out var id))
         {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NotFound);
             throw NotFound(taskId);
         }
 
         var task = await reader.GetAsync(id, owner.Issuer, owner.Subject, cancellationToken).ConfigureAwait(false);
-        return (id, task ?? throw NotFound(taskId));
+        if (task is null)
+        {
+            tracing.SetOutcome(span, McpTasksTelemetry.Outcomes.NotFound);
+            throw NotFound(taskId);
+        }
+
+        return (id, task);
     }
 }

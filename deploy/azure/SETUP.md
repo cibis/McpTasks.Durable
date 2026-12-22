@@ -6,8 +6,7 @@ main path is the on-demand environment (section 20): one command creates it, one
 Verified against Azure with a developer's own login (Canada East): the on-demand environment (Start, Stop, Show), the
 image build in Azure Container Registry, the hosting profile, the key ring check, the Azure fast tier, the SQL Server
 provider groups, the system tests LT-L3 and CH-15, the Inspector run and the runtime board. The CI workflows under
-`.github/`: the workflows `pr`, `azure` (tiers fast and full) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed with the OIDC CI identity. 1.0.0-preview.1 (four packages) and 1.0.0-preview.2 are published to NuGet by that pipeline. The current version,
-1.0.0-preview.2, ships five packages (`McpTasks.Durable`, `.PostgreSql`, `.SqlServer`, `.AzureServiceBus`,
+`.github/`: the workflows `pr`, `azure` (tiers fast and full) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed with the OIDC CI identity. The current version, 1.0.0-preview.2, is published to NuGet by that pipeline and ships five packages (`McpTasks.Durable`, `.PostgreSql`, `.SqlServer`, `.AzureServiceBus`,
 `McpTasks.Conformance`), all named by the workflows. Facts marked **(verify)** are unverified. Open issues: `docs/known-issues.md`.
 Requirements: `docs/specs/cloud.md` (CLD-*).
 
@@ -34,7 +33,9 @@ Start from nothing and tick the boxes top to bottom. "Who" says which rights the
 | [ ] | 9 | **Drop the environment and verify that nothing billable is left.** You need: step 6 | Nothing keeps billing | 5 to 30 min | The developer who created it | 20.6, 12 |
 | [ ] | 10 | **Read which tests are not automatic** and run them when your change needs them | No false sense of safety | 10 min | You | 21 |
 | [ ] | 11 | **When your change touches the signal broker, the storage contract or the control plane: run the `broker` tier** (`Invoke-AzureTier.ps1`, created and dropped in one command). You need: step 4 plus the provider `Microsoft.ServiceBus` | The Service Bus broker is tested only in Azure | 15 to 45 min | Contributor and the right to create role assignments | 23 |
-| [ ] | 12 | **Optional, before a release or after a broad change: the parity run, once per setup** (`Invoke-AzureParity.ps1 -Tier sqlserver`, then `-Tier broker`; each created and dropped in one command). You need: step 4, Node and the installed inspector tools; for `broker` also the rights of step 11 | The same fast, full and inspector stages on Azure SQL with and without the broker, side by side | about 1.5 to 2.5 h each | Contributor; `broker` also the right to create role assignments | 24 |
+| [ ] | 12 | **Optional, before a release or after a broad change: the parity run, once per setup** (`Invoke-AzureParity.ps1 -Tier sqlserver`, then `-Tier broker`; each created and dropped in one command). You need: step 4, Node and the installed inspector tools; for `broker` also the rights of step 11 | The same fast, full and inspector stages on Azure SQL with and without the broker, side by side. Both setups (Azure SQL polling, and Azure SQL with the Service Bus broker) pass the same fast, full and inspector stages on Azure on the current code. | about 1.5 to 2.5 h each | Contributor; `broker` also the right to create role assignments | 24 |
+| [ ] | 13 | **Optional: monitoring and alerts for a `hosting` environment** (`-WithMonitoring -AlertEmails <your address>`; on by itself in the parity run). You need: step 4 plus the provider `Microsoft.Insights` | Metrics and traces in Application Insights, nine alert rules | 5 min | Contributor | 25 |
+| [ ] | 14 | **Optional: the load measurement of polling mode and broker mode** (`Invoke-AzureLoadMeasure.ps1`, unattended, created and dropped in one command). You need: the rights of step 11 and Python 3 | Latency, database load, CPU and memory and Service Bus use of both modes at idle and under load, with the cost of the run | about 1.5 h | Contributor and the right to create role assignments | 26 |
 
 Troubleshooting is section 16 (general) and section 20.8 (the on-demand environment).
 
@@ -97,7 +98,7 @@ Do these first, in this order; they cost nothing.
    ```powershell
    az login
    az account set --subscription <subscription-id>
-   foreach ($ns in 'Microsoft.App','Microsoft.Sql','Microsoft.OperationalInsights','Microsoft.Consumption','Microsoft.KeyVault','Microsoft.ManagedIdentity','Microsoft.ContainerRegistry','Microsoft.ServiceBus') { az provider register --namespace $ns }
+   foreach ($ns in 'Microsoft.App','Microsoft.Sql','Microsoft.OperationalInsights','Microsoft.Consumption','Microsoft.KeyVault','Microsoft.ManagedIdentity','Microsoft.ContainerRegistry','Microsoft.ServiceBus','Microsoft.Insights') { az provider register --namespace $ns }
    az provider show --namespace Microsoft.App --query registrationState --output tsv   # Registered
    ```
    <!-- drift:providers:end -->
@@ -105,7 +106,8 @@ Do these first, in this order; they cost nothing.
    asynchronous: wait until `az provider show --namespace <name> --query registrationState --output tsv` says
    `Registered`. The `database` profile needs only `Microsoft.Sql`; `Microsoft.Consumption` is for the budget
    (section 9); `Microsoft.ContainerRegistry` is used only when the sample image is built in Azure (section 20);
-   `Microsoft.ServiceBus` only by the broker tier (section 23).
+   `Microsoft.ServiceBus` only by the broker tier (section 23); `Microsoft.Insights` only by the optional
+   monitoring module (section 25).
 4. **Tools** on your machine: Azure CLI 2.60 or later with Bicep (`az bicep install`) **(verify the minimum)**,
    PowerShell 5.1 or 7, the .NET SDK from `global.json`, Docker (for the local tests).
 5. **Rights.** **Contributor** on the subscription is enough for the `database` profile. The `hosting` profile
@@ -311,7 +313,7 @@ Requirements: `docs/specs/cloud.md` CLD-045 to CLD-052. **What is verified** (ag
 `Start-AzureEnv.ps1`, `Stop-AzureEnv.ps1` and `Show-AzureEnv.ps1`, the `hosting` profile
 with the image built in Azure (20.11), the key ring check `eng/azure/Test-KeyRingProtected.ps1` (passes on a real ring),
 the Azure fast tier, the SQL Server provider test groups, the system tests LT-L3 and CH-15 and the runtime board
-(section 22). **Verified on GitHub:** the workflows `pr`, `azure` (tiers fast and full, hosted runner) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed, with the OIDC CI identity; 1.0.0-preview.1 and 1.0.0-preview.2 are published to NuGet by the `release` workflow. **Not verified:** the Azure system-scenario stage (AZURE_STAGE2) has not run, and the sweeper workflow of 20.9 is unverified **(verify)**. The
+(section 22). **Verified on GitHub:** the workflows `pr`, `azure` (tiers fast and full, hosted runner) and `release` (rehearsal, publish, verification of the published packages, GitHub release) have run and passed, with the OIDC CI identity; 1.0.0-preview.2 is published to NuGet by the `release` workflow. **Not verified:** the Azure system-scenario stage (AZURE_STAGE2) has not run, and the sweeper workflow of 20.9 is unverified **(verify)**. The
 sample outputs below are composed from the scripts' messages, not captured transcripts; command sequences marked
 **(verify)** are unverified in the form written here, and so is any other fact marked so.
 `-DryRun` prints every `az` command and runs none.
@@ -854,9 +856,10 @@ Replicas as lanes (leader marked, dead and drained ones greyed for ten minutes),
 
 ## 23. Broker tier (Azure only)
 
-Requirements: `docs/specs/cloud.md` CLD-067 to CLD-072. **Nothing of this section has run against Azure yet: every
-step is (verify).** The templates build and lint offline, and the scripts pass their dry runs and self-tests
-(`Test-AzureScripts.ps1`). No GitHub workflow runs this tier: you start it by hand with your own `az login`.
+Requirements: `docs/specs/cloud.md` CLD-067 to CLD-072. The broker steps and the sample server with the broker run on
+Azure as part of the parity run (section 24). The templates build and lint offline, and the scripts pass their dry runs
+and self-tests (`Test-AzureScripts.ps1`). No GitHub workflow runs this tier: you start it by hand with your own
+`az login`. Facts marked **(verify)** are unverified.
 
 The Service Bus signal broker (`src/McpTasks.Durable.AzureServiceBus`) has no local run: no emulator, no container. Its
 test project (`McpTasks.Durable.AzureServiceBus.Tests` under `tests/`, written by the `tests` module) runs only against
@@ -968,7 +971,7 @@ hour, 0.4306 USD for 8 h), with `hosting` 0.027 USD per hour (two namespaces).
 `ConnectionStrings__Tasks` as always (`ConnectionStrings__TasksControl` is never set); with Service Bus
 `ServiceBus__Namespace` (set = broker on) and `Sample__ManagedIdentityClientId` (the same managed identity as
 `Sample__DataProtection__ManagedIdentityClientId`). The key ring stays in the SQL database, wrapped with the Key Vault
-key. The server with the broker has not run in Azure **(verify)**.
+key.
 
 ### 23.5 Troubleshooting
 
@@ -978,7 +981,6 @@ key. The server with the broker has not run in Azure **(verify)**.
 | `AuthorizationFailed ... roleAssignments/write` with `-WithServiceBus` | Contributor alone cannot write Azure role assignments | Ask for User Access Administrator or Role Based Access Control Administrator |
 | `Unauthorized` from Service Bus in the first test | The new data role has not reached the data plane yet | Run again with a larger `-RoleWaitSeconds` (for example 600) |
 | `MCPTASKS_SERVICEBUS_NAMESPACE is not set` from `test-azure-fast.ps1` | The variable was not loaded | Use the load lines of 23.4, or `Invoke-AzureTier.ps1` |
-| `... does not exist yet` from `test-azure-fast.ps1` | The test project has not been written yet | Nothing to run until the `tests` module adds it |
 | The teardown reports leftovers | A deletion was still running | `.\eng\azure\Stop-AzureEnv.ps1 -Name <environment>` again; section 12 |
 
 ### 23.6 The authenticated sample in broker mode (last step of the tier)
@@ -996,15 +998,15 @@ other steps, so nothing else uses the namespace's `leader` session or the databa
   `Invoke-AzureTier.ps1` run) it uses the pair `work` and `signals`. The tests drain the pair when they finish. Your
   value of the variable is restored afterwards.
 - **Rights:** the Data Sender and Data Receiver roles of the tier are enough (send, receive, sessions; the same identity
-  already drains the pairs in the other steps); no Data Owner and no management right is needed **(verify on the first run)**.
+  already drains the pairs in the other steps); no Data Owner and no management right is needed.
   The tests use your `az login` (also for the drain).
 - **Time:** about 1 to 2 minutes more; the estimates of 23.2 and 24.5 do not change (they count started hours).
 - A failure in this step fails the tier like any other step.
 
 ## 24. Parity run: the same tests with and without the broker (Azure only)
 
-Requirements: `docs/specs/cloud.md` CLD-073 to CLD-075. **Nothing of this section has run against Azure yet: every
-step is (verify).** The script passes its dry runs and self-tests (`Test-AzureScripts.ps1`); no GitHub workflow runs it.
+Requirements: `docs/specs/cloud.md` CLD-073 to CLD-075. Both setups pass the three stages on Azure. The script passes
+its dry runs and self-tests (`Test-AzureScripts.ps1`); no GitHub workflow runs it.
 
 Two setups, the **same three stages**, so that their results can be compared side by side:
 
@@ -1096,5 +1098,190 @@ A run that takes longer bills more: watch the summary times, and keep the budget
 | `The estimate is above the budget` | Prices or `-BudgetUsd` changed | Re-check `deploy/azure/prices.json` for your region; raise `-BudgetUsd` deliberately |
 | Stage 3 fails at once with `The Azure CLI extension "containerapp" is missing` or `/health/ready ... answered 403` | Extension missing, or your public address changed after Start | `eng/inspector-e2e/README.md`, "Troubleshooting (Azure)" |
 | `Stage full failed (groups ...)` | One or more groups failed or ran past `-FullTimeoutMinutes` | Read `full-<group>.log` and `.err`; rerun one group against your own environment (section 20.4) |
-| Broker counts equal the polling counts but nothing ran in broker mode | The test fixtures do not read `MCPTASKS_SERVICEBUS_NAMESPACE` or `MCPTASKS_SERVICEBUS_QUEUE_PAIRS` yet | That is the `tests` and `conformance` modules' part of the contract; until it is in, `broker` runs the same tests in polling mode plus the broker tests |
 | The teardown reports leftovers | A deletion was still running | `.\eng\azure\Stop-AzureEnv.ps1 -Name <environment>` again; section 12 |
+
+## 25. Monitoring and alerting (optional)
+
+The sample server exports its metrics and traces to Azure Monitor when it has the setting
+`APPLICATIONINSIGHTS_CONNECTION_STRING` (REF-041). `deploy/azure/modules/monitoring.bicep` creates what receives them and
+alerts on them (CLD-077 to CLD-080). What the metrics mean and which alerts are suggested is `docs/guides/monitoring.md`
+(section "Suggested alerts").
+
+### 25.1 What is deployed
+
+Only with the `hosting` profile and only when asked for. **Default: off** for the on-demand environments (the cheap
+`database` and `hosting` profiles, the CI runs, the broker tier), **on** for the parity run (`Invoke-AzureParity.ps1`,
+the production-like tier: the same stages with and without the broker, so the metrics of a real run are collected).
+
+| Resource | Name | Notes |
+|---|---|---|
+| Application Insights component | `appi-mcptasks` | workspace-based, on the Log Analytics workspace of the hosting (`log-mcptasks`, retention 30 days) |
+| Container Apps secret | `appinsights-connection` | the connection string, wired by the template from the component, passed to the app as `APPLICATIONINSIGHTS_CONNECTION_STRING`; no value in any file, and not an output of `main.bicep` |
+| Action group | `ag-mcptasks` | e-mail receivers from the parameter `alertEmails` (empty by default) |
+| Nine scheduled query alert rules | `mcptasks-<id>` | on the table `AppMetrics` of the workspace; a severity and a description that says what to do and names `docs/guides/monitoring.md` |
+
+Turn it on:
+
+```powershell
+.\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting -WithMonitoring -AlertEmails <your address>   # the address is yours, not in a file
+```
+
+For a deployment of your own: `deployMonitoring` (default `false`), `alertEmails` (default `[]`) and `alertRulesEnabled`
+(default `true`; `false` deploys the rules disabled) of `deploy/azure/main.bicep`. Pass the same `deployMonitoring` in every
+deployment of an environment (the scripts do). The resource provider `Microsoft.Insights` must be registered (section 3);
+`Start-AzureEnv.ps1` checks it. With no address, the rules still fire and show in the Azure portal (Monitor, Alerts), and nobody
+is mailed. Application Insights is deleted with the group; nothing needs a separate teardown.
+
+### 25.2 The alerts
+
+Thresholds, windows and the text of "what to do" are those of `docs/guides/monitoring.md` and section 12.1 of the
+observability architecture, with the thresholds as template parameters where they depend on your load.
+
+| Rule id | Severity | Condition (frequency / window) |
+|---|---|---|
+| `fence-watchdog` | 1 | `fence.events` with reason `watchdog`, any (5 min / 15 min) |
+| `instance-dead` | 1 | `tasks.terminal` with reason `instance_dead`, any (15 min / 1 h) |
+| `heartbeat-duration` | 2 | `heartbeat.duration` maximum above 1 s (5 min / 5 min) |
+| `heartbeat-lateness` | 2 | `heartbeat.lateness` maximum above 2 s (5 min / 5 min) |
+| `calls-rejected` | 2 | `calls.rejected` with reason `queue_wait` or `shed`, any (5 min / 10 min) |
+| `queue-oldest-age` | 2 | `queue.oldest_age` above `admissionMaxWaitSeconds` (default 1800 s; set it to your `AdmissionMaxWait`) (5 min / 15 min) |
+| `db-cleanup-debt` | 2 | `db.cleanup_debt` (SQL Server) above `cleanupDebtThreshold` (2 GB as bytes **(verify the unit)**) (5 min / 15 min) |
+| `db-oldest-xact-age` | 2 | `db.oldest_xact_age` above 300 s (5 min / 10 min) |
+| `cleaner-backlog` | 3 | `cleaner.backlog` above zero and rising in each quarter of an hour of the last hour (15 min / 1 h) |
+
+**Not expressed**, and why:
+
+- The DD-1 budget (share of `tasks.terminal` with reason `drained` or `instance_dead` above 0.5 % over 30 days): a log
+  alert looks back at most two days, so a 30-day share cannot be a rule. Use the query of the guide in a workbook or a saved
+  query over 30 days, or alert on the rule `instance-dead`.
+- `tasks.terminal` reason `instance_dead` **without a matching drain restart**: the metrics cannot be matched to each
+  other, so `instance-dead` fires on any such task, also next to a drain; compare `instance.restarts` cause `drain` by hand.
+- p99 of `heartbeat.duration` and `heartbeat.lateness`: Application Insights stores a histogram as sum, minimum, maximum
+  and count, no percentile. The rules use the **maximum** of the window, which is stricter than p99 and can fire on a
+  single slow heartbeat.
+- "Above zero for 10 minutes" and "growing for an hour" are approximated by the window of the rule (sum above zero in 10
+  minutes; four quarter-hours, each higher than the one before).
+- The attribute names (`reason`, `provider`) and the metric names in `AppMetrics` are those of the exported meter
+  **(verify against a real workspace: query `AppMetrics | summarize count() by Name`)**; the unit of `db.cleanup_debt` has
+  no declared unit and is assumed to be bytes for SQL Server.
+
+### 25.3 Cost
+
+List prices (`deploy/azure/prices.json`, entry `monitoring`, US East, **verify**):
+
+| Item | Price | Estimate |
+|---|---|---|
+| Log search alert rules | 1.50 USD per rule and month at a frequency of 5 minutes or longer | nine rules: **13.50 USD a month**, about 0.0185 USD an hour; a 4 hour parity run about 0.08 USD |
+| Telemetry ingestion (Log Analytics) | 2.30 USD per GB, first 5 GB a month free per billing account | the sample with a few instances is assumed to send well below 1 GB a month (at most about 2.30 USD, usually 0): check the table `Usage` of the workspace |
+| Application Insights component, action group e-mail | no charge of its own; first 1 000 e-mails a month free | 0 |
+
+The monitoring cost is usage-priced and is **not** part of the cost estimate of Start or the parity runner (their numbers,
+for example 2.6382 and 2.7192 USD, are unchanged: the parity budget of 3.00 USD still holds with about 0.08 USD more).
+Most of it is the alert rules, so an environment kept for a month costs about 13.50 USD more with monitoring on: drop it as
+usual, or deploy it with `alertRulesEnabled` false (rules disabled are not billed as evaluations **(verify)**).
+
+### 25.4 Rights
+
+The role that creates the environment needs Contributor, as for the rest of the `hosting` profile (it writes
+`Microsoft.Insights` resources in the group). No role assignment is added. The CI identity never deploys this module (its
+custom role has no `Microsoft.Insights` action and none is added).
+
+### 25.5 What is verified
+
+Verified locally: `az bicep build` and `lint` of the templates, the self-tests (text scans of the template, the defaults, the
+absence of an address, the rule list). On Azure the nine alert rules deploy, every query runs against the workspace under
+load, and a forced threshold fired an alert. **Not verified:** a real dead instance, a real fence, the portal dashboards
+and email delivery.
+
+## 26. Load measurement of polling mode and broker mode (Azure only, unattended)
+
+`eng/azure/Invoke-AzureLoadMeasure.ps1` (CLD-081 to CLD-083) compares the two modes of the sample server on Azure with one
+command. It creates ONE `hosting` environment (the sample on SQL Server, one S2 database for the tasks, its own Service Bus
+namespace, the image built in Azure), holds the app at 4 replicas, runs each cell once, collects the data, and always drops
+the environment again, also after an error or Ctrl+C. Nothing runs in a GitHub workflow. The tier is S2 at most, so the
+results apply to tiers up to S2.
+
+### 26.1 Cells
+
+A cell is `<mode>:<rate>`: mode `polling` (the app without `ServiceBus__Namespace`) or `broker` (the app with the namespace of
+its own); rate `idle` (no load for `-IdleSeconds`, default 180) or `2`, `10`, `50` tasks per second for `-Seconds` (default
+180). `-Cells all` (default) runs the eight cells in the order polling first, then broker; or give a list such as
+`polling:50,broker:50`. A suffix `@N` (1 to 10) sets the replica count of a cell, for example `broker:idle@8` (default
+`-Replicas`). Each cell runs once per run; repeat the run for more rounds. The mode or replica count is switched by a new
+revision of the app (`az containerapp update`); the old revision's pods keep running and renewing their leases while they
+drain (the replica list no longer shows them), so the script waits for `/health/ready` and the replica count, then until the
+instance table of the app database shows exactly the expected number of alive and of active instances (at most 10 minutes,
+else the run stops: such a measurement is invalid), then 20 s. Allow 6 minutes per switch. `results.md` shows the replicas,
+the seconds waited, the alive instances at the start and end (a cell where they differ from the replica count is INVALID and
+ends the run) and the heartbeat statements per cell, and the server side cancel-seen latency (client and Azure clocks
+differ: compare the modes only).
+
+Load (`eng/azure/Measure-LoadClient.py`, Python 3, standard library only): the tools `sleep` and `ask` of the sample, one
+owner per task, 10 % cancels, 10 % answers (the `ask` tool), the rest 2 to 5 s, polling `tasks/get` every 0.3 s from your
+machine through the public address of the app (your address is the one the firewall of the environment allows). Latencies
+therefore include the internet path. The client stops at once when more than 20 % of the tasks are in error; the script
+stops the cell when the database stays at 95 % of its tier for 45 s, and then the rest of the run.
+
+### 26.2 Run it
+
+```powershell
+.\eng\azure\Invoke-AzureLoadMeasure.ps1 -Location <region> -DryRun          # the plan, the az commands, nothing is created
+.\eng\azure\Invoke-AzureLoadMeasure.ps1 -Location <region> -Yes             # all eight cells, about 90 minutes
+.\eng\azure\Invoke-AzureLoadMeasure.ps1 -Location <region> -Cells polling:50,broker:50 -Yes
+```
+
+You provide: your own `az login` (rights as for the broker tier, section 23), the providers of section 3, the region
+(`-Location` or `MCPTASKS_AZURE_LOCATION`), optionally `-Subscription`, `-Image` (otherwise the image is built in Azure) and
+`-DataPrincipalId` (when Microsoft Graph cannot be read), and Python 3 on the PATH. The first use of `az monitor
+log-analytics query` may offer to install an Azure CLI extension: accept it, or the application log of the cells is
+not collected (the rest is). Without `-Yes` the script refuses (`-DryRun` needs none).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `-MaxUsd` | 3.00 | spend cap: the list-price estimate of the started hours may not exceed it; refused before anything is created when the estimate for `-MaxMinutes` does, and no cell starts that would push the estimate over it |
+| `-MaxMinutes` | 120 | time cap from the start of the run (creating the environment counts); no cell starts that, with its switch and the 15 minutes for collecting and dropping, would pass it; the cells must fit it at the start |
+| `-Replicas` | 4 | minimum and maximum replicas of the app (the only setting changed from the defaults) |
+| `-Seconds`, `-IdleSeconds` | 180, 180 | length of a loaded cell, length of an idle cell |
+| `-RoleWaitSeconds`, `-CollectWaitSeconds` | 120, 300 | wait for the new data roles; wait for metrics and logs to arrive before they are read |
+| `-OutDir`, `-LedgerPath` | `TestResults/azure-load-measure/<environment>-<time>`, `local-scripts/azure-cost-ledger.json` | results folder (gitignored); cost ledger |
+
+The cost ledger entry (name, start, hourly rate, no end) is written BEFORE anything is created and closed in `finally`; a
+ledger that cannot be written refuses the run. If the run is killed hard, the entry stays open and the sweeper and
+`Show-AzureEnv.ps1` still show the environment.
+
+### 26.3 What it collects
+
+Under `-OutDir`: `results.md` (setup, workload, one row per cell, per replica, statements per type, warnings) and
+`results.json`; under `raw/<cell>/`: the client's `tasks.csv` and `summary.json` (submit, pick-up, cancel, answer
+delivery and read latencies, with percentiles and maximum, and every error), the query statistics of the database before
+and after, the 15 s resource statistics of the database (CPU, data IO, log, memory, workers; DTU is the largest of the
+three percentages), the Azure Monitor metrics of the database (CPU, DTU, connections, deadlocks, workers), of the app per
+replica (CPU in nano-cores, working set, requests) and, for broker cells, of the Service Bus namespace (messages in and
+out, requests, throttled requests, server errors, active messages per queue, send latency), and the full text of every
+warning or error line of the application log in the cell window. Metrics that Azure refuses are left out and the table shows
+a dash. The files can hold resource names and the subscription id: keep them out of the repository (the folder is
+gitignored). No password is written there.
+
+### 26.4 What it costs (estimate, list prices of `prices.json`)
+
+The environment costs about **0.55 USD per hour** while it runs (two S2 databases, the app on 4 replicas, the Container
+Apps environment, two Service Bus namespaces) plus about **0.19 USD once** (registry day, Key Vault operations, the
+migrate job); the bill counts started hours. Per cell, as its share of the hourly rate: **0.03 USD** for a 180 s cell,
+**0.05 USD** with the 2 minutes of switching and settling. The default run of eight cells takes about 80 minutes, so two
+started hours: **about 1.29 USD**; the time cap of 120 minutes costs the same, and the default spend cap of 3.00 USD leaves
+room for a longer run (3 hours: 1.83 USD). The estimate does not count the build in Azure (about 0.03 USD) or the Service
+Bus operations beyond the included 13 million. The real bill arrives hours later.
+
+### 26.5 If something is left
+
+The script ends with exit code 1 and the command `Stop-AzureEnv.ps1 -Name <environment>` when the teardown did not finish
+clean. Run it, then `Show-AzureEnv.ps1`; the hourly sweeper deletes an expired environment after its grace period (section
+20.9) if the CI identity is in the same subscription.
+
+### 26.6 What is verified
+
+Verified locally: the cell list, the caps, the teardown on error and on a failing start, the ledger order, the dry run and
+the absence of credentials in its output (`Test-AzureScripts.ps1`). The runner has run on Azure and its cells complete
+without errors; before each cell it waits on the database until the instances of the latest revision equal the replica
+count, because replicas of the old revision keep running for the termination grace period and would otherwise be counted.
+A single client PC cannot sustain very high task rates. The cost numbers above are list-price estimates, not a bill.
