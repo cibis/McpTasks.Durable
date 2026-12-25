@@ -37,7 +37,7 @@ param queueName string = 'busy'
 param principalId string
 
 // Built-in role IDs: public values, not tenant values.
-var queueContributorRoleId = '974c5e8b-45b9-4653-ba55-5b416a2d0dcb'   // Storage Queue Data Contributor
+var queueContributorRoleId = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'   // Storage Queue Data Contributor
 
 resource account 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: accountName

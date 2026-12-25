@@ -1215,7 +1215,7 @@ Assert-True ($caz -match "(?s)name: 'queued-tasks'\s*custom: \{\s*type: 'mssql'"
 # the Storage account
 Assert-True ($stq -match "kind: 'StorageV2'" -and $stq -match "name: 'Standard_LRS'" -and $stq -match 'allowSharedKeyAccess: false' -and $stq -match "minimumTlsVersion: 'TLS1_2'" -and $stq -match 'allowBlobPublicAccess: false' -and $stq -match 'supportsHttpsTrafficOnly: true') 'storage-queue: StorageV2, Standard_LRS, shared key off, TLS 1.2, no public blob access, https only'
 Assert-True ($stq -match 'queueServices@' -and $stq -match "param queueName string = 'busy'" -and $stq -match 'queueServices/queues@' -and $stq -match '(?m)^\s+tags: tags') 'storage-queue: the queue service and the queue busy, the account carries the tags'
-Assert-True ($stq -match '974c5e8b-45b9-4653-ba55-5b416a2d0dcb' -and $stq -notmatch 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a' -and $stq -notmatch '19e7f393-937e-4f77-808e-94535e297925' -and ([regex]::Matches($stq, "Microsoft\.Authorization/roleAssignments@")).Count -eq 1 -and $stq -match 'scope: account' -and $stq -match "principalType: 'ServicePrincipal'" -and $stq -match 'guid\(account\.id, principalId,') 'storage-queue: ONE role, Storage Queue Data Contributor, for the identity at the account scope'
+Assert-True ($stq -match '974c5e8b-45b9-4653-ba55-5f855dd0fb88' -and $stq -notmatch 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a' -and $stq -notmatch '19e7f393-937e-4f77-808e-94535e297925' -and ([regex]::Matches($stq, "Microsoft\.Authorization/roleAssignments@")).Count -eq 1 -and $stq -match 'scope: account' -and $stq -match "principalType: 'ServicePrincipal'" -and $stq -match 'guid\(account\.id, principalId,') 'storage-queue: ONE role, Storage Queue Data Contributor, for the identity at the account scope'
 # the database
 Assert-True ($sqlz -match '(?m)^param serverless bool = false' -and $sqlz -match "'GP_S_Gen5_1'" -and $sqlz -match "tier: 'GeneralPurpose'" -and $sqlz -match "family: 'Gen5'" -and $sqlz -match 'capacity: 1' -and $sqlz -match 'autoPauseDelay: 15' -and $sqlz -match "minCapacity: json\('0\.5'\)" -and $sqlz -match "requestedBackupStorageRedundancy: 'Local'" -and $sqlz -match 'zoneRedundant: false') 'sql-databases: serverless GP_S_Gen5_1, auto-pause 15, minimum 0.5 vCore, local backups, no zone redundancy'
 Assert-True ($sqlz -match "(?s)\} : \{\s*name: sku\s*tier: 'Standard'" -and $sqlz -match "(?s)@allowed\(\[\s*'S0'\s*'S1'\s*'S2'\s*\]\)\s*param sku string = 'S1'" -and $sqlz -match 'maxSizeBytes: maxSizeBytes') 'sql-databases: with serverless false the DTU sku, the allowed list and the size are as before'
@@ -1290,7 +1290,7 @@ $publicBuiltInRoleIds = @('e147488a-f6f5-4113-8e2d-b22465e65bf6',   # Key Vault 
     '7f951dda-4ed3-4680-a7ca-43fe172d538d',                          # AcrPull (CLD-056)
     '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39',                          # Azure Service Bus Data Sender (CLD-068)
     '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0',                          # Azure Service Bus Data Receiver (CLD-068)
-    '974c5e8b-45b9-4653-ba55-5b416a2d0dcb')                          # Storage Queue Data Contributor (CLD-089)
+    '974c5e8b-45b9-4653-ba55-5f855dd0fb88')                        # Storage Queue Data Contributor (CLD-089)
 foreach ($f in $files) {
     $t = [IO.File]::ReadAllText($f.FullName)
     foreach ($id in $publicBuiltInRoleIds) { $t = $t.Replace($id, '<built-in-role-id>') }
