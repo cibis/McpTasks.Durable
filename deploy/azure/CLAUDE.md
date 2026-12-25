@@ -61,6 +61,14 @@ it is validated locally.
   parity run turns it on. The connection string is a secure module output wired to the app, never a file value or an
   output of `main.bicep`; `alertEmails` is empty by default and no address is ever committed. A new alert needs a row in
   the rule list, its text in SETUP.md 25.2 and a line in the self-test.
+- **Scale to zero profile** (`Start-AzureEnv.ps1 -Profile scale-to-zero`, `modules/storage-queue.bicep`, CLD-084 to CLD-092): opt-in,
+  SQL Server only, default `scaleToZero` false. The queue rule (`azureQueue` on the busy marker, identity of the app) and an
+  explicit HTTP rule are always on; the `mssql` queued-tasks rule is NEVER present with it (it polls the database every 30 s
+  and keeps the serverless database awake), and the script refuses `-EnableQueueScaling`, `-WithBoard`, `-WithMonitoring` and
+  `-WithServiceBus`. `maxReplicas` is 1 (Azure cannot choose which replica a scale-in removes). The Storage account has shared
+  key access off and only the two queue data roles (Sender, Reader) for the app identity; no key anywhere. The serving
+  container only gets the busy-marker and database-wait settings; the startup probe is 300 s. Still the on-demand developer
+  environment, not a production template: tags, expiry and the sweeper apply, everything is in the run's group.
 - **Role check** (CLD-058): the object id of the signed-in user is the assignee (`Get-RoleAssigneeCandidates`); advisory only.
 - Teardown runs under `always()`; an hourly sweeper catches the rest; a budget guard fails the run above the
   agreed estimate (CLD-017: default 1.00 USD per run).

@@ -66,6 +66,15 @@ function Get-RunCostEstimate {
     $lines = @()
     $total = 0.0
     foreach ($db in @($Usage.databases | Where-Object { $_ })) {
+        # Serverless database (scale-to-zero profile, CLD-092): minimum vCores x the vCore-hour price per ACTIVE hour; the
+        # caller counts it active for the whole period (a safe over-estimate), a paused database costs storage only.
+        if ($db.PSObject.Properties['serverless'] -and $db.serverless) {
+            if (-not $Prices.PSObject.Properties['sqlServerless']) { throw 'No serverless database price in prices.json.' }
+            $cost = [double]$db.hours * [double]$Prices.sqlServerless.minVcores * [double]$Prices.sqlServerless.vcoreHourGen5
+            $total += $cost
+            $lines += [pscustomobject]@{ Item = "database $($db.name) serverless $($Prices.sqlServerless.minVcores) vCore x $([math]::Round([double]$db.hours, 3)) active h"; Usd = [math]::Round($cost, 4) }
+            continue
+        }
         $perDay = $Prices.sqlDtuPerDay.($db.sku)
         if ($null -eq $perDay) { throw "No price for sku '$($db.sku)'." }
         $billedHours = [math]::Ceiling([double]$db.hours)   # per started hour, per database

@@ -25,10 +25,18 @@ function Assert-EnvName([string]$Name) {
 # Test-AzureClean, Invoke-AzureDown) works on it unchanged. Resource group: rg-mcptasks-dev-<name>.
 function Get-EnvRunId([string]$Name) { Assert-EnvName $Name; return "dev-$Name" }
 
+# True for the profiles that deploy the Container Apps hosting: hosting and the scale-to-zero profile (CLD-090).
+function Test-EnvHosting([string]$ProfileName) { return ($ProfileName -in 'hosting', 'scale-to-zero') }
+
 # Test databases db1..dbN; the hosting profile adds the database `app` of the sample server (never the one the
-# tests reset). At most 6 in total (cost rule, CLD-013).
+# tests reset). At most 6 in total (cost rule, CLD-013). The scale-to-zero profile has ONLY the database `app` (serverless,
+# CLD-090): no test databases, so -Databases other than the default 1 is refused.
 function Get-EnvDatabaseNames {
     param([string]$ProfileName, [int]$Databases)
+    if ($ProfileName -eq 'scale-to-zero') {
+        if ($Databases -ne 1) { throw 'Profile scale-to-zero has only the serverless database app (no db1..dbN): do not pass -Databases. Nothing was created.' }
+        return @('app')
+    }
     if ($Databases -lt 1) { throw 'At least one database.' }
     $max = if ($ProfileName -eq 'hosting') { 5 } else { 6 }
     if ($Databases -gt $max) {
@@ -61,11 +69,16 @@ function Resolve-EnvLocation([string]$Location) {
 # and the sample server's own), so twice the hours.
 function New-EnvUsage {
     param([string]$ProfileName, [int]$Databases, [string]$Sku, [double]$Hours, [switch]$OneOff, [switch]$Registry, [switch]$ServiceBus)
+    # scale-to-zero (CLD-092): the one database is serverless, priced per ACTIVE hour (counted active the whole period: a safe
+    # over-estimate), and the app has ONE replica (at most one, maxReplicas 1; counted running the whole period).
+    $serverless = ($ProfileName -eq 'scale-to-zero')
     $dbs = @(Get-EnvDatabaseNames -ProfileName $ProfileName -Databases $Databases | ForEach-Object {
-            [pscustomobject]@{ name = $_; sku = $Sku; hours = $Hours } })
+            $d = [pscustomobject]@{ name = $_; sku = $Sku; hours = $Hours }
+            if ($serverless) { $d | Add-Member -NotePropertyName serverless -NotePropertyValue $true }
+            $d })
     $apps = @(); $envHours = 0; $kvOps = 0
-    if ($ProfileName -eq 'hosting') {
-        $apps += [pscustomobject]@{ name = 'sample'; replicas = 2; vcpu = 0.5; memoryGiB = 1; activeMinutes = $Hours * 60.0 }
+    if (Test-EnvHosting $ProfileName) {
+        $apps += [pscustomobject]@{ name = 'sample'; replicas = $(if ($serverless) { 1 } else { 2 }); vcpu = 0.5; memoryGiB = 1; activeMinutes = $Hours * 60.0 }
         if ($OneOff) {
             $apps += [pscustomobject]@{ name = 'migrate'; replicas = 1; vcpu = 0.25; memoryGiB = 0.5; activeMinutes = 5 }
             $kvOps = 10000
@@ -75,7 +88,7 @@ function New-EnvUsage {
     $regDays = 0.0
     if ($Registry) { $regDays = if ($OneOff) { [math]::Max(1.0, [math]::Ceiling($Hours / 24.0)) } else { $Hours / 24.0 } }
     $sbHours = 0.0
-    if ($ServiceBus) { $sbHours = $Hours * $(if ($ProfileName -eq 'hosting') { 2 } else { 1 }) }
+    if ($ServiceBus) { $sbHours = $Hours * $(if (Test-EnvHosting $ProfileName) { 2 } else { 1 }) }
     return [pscustomobject]@{ databases = $dbs; containerApps = $apps; environmentHours = $envHours; keyVaultOperations = $kvOps; containerRegistryDays = $regDays; serviceBusHours = $sbHours; runnerMinutes = 0 }
 }
 
@@ -95,6 +108,16 @@ function Get-EnvCostSoFar {
     return (Get-RunCostEstimate -Usage (New-EnvUsage -ProfileName $ProfileName -Databases $Databases -Sku $Sku -Hours $h -OneOff -Registry:$Registry -ServiceBus:$ServiceBus) -Prices $Prices).AzureUsd
 }
 
+# Pure (CLD-092). Estimate per month of a scale-to-zero environment that is idle (the app at zero replicas, the database
+# paused): the storage of the database at its maximum size (2 GB x sqlServerless.storagePerGbMonth), plus 30 registry days when
+# the registry of the build route exists. The Storage account of the busy marker (a few cents a month) is not counted.
+function Get-EnvIdleMonthUsd {
+    param([object]$Prices, [switch]$Registry)
+    $usd = 2.0 * [double]$Prices.sqlServerless.storagePerGbMonth
+    if ($Registry) { $usd += 30.0 * [double]$Prices.containerRegistry.basicPerDay }
+    return [math]::Round($usd, 4)
+}
+
 # ---- plan and tags -------------------------------------------------------------------------------------------
 
 function Get-EnvPlan {
@@ -102,7 +125,7 @@ function Get-EnvPlan {
         [switch]$ServiceBus)
     $runId = Get-EnvRunId $Name
     $all = @(Get-EnvDatabaseNames -ProfileName $ProfileName -Databases $Databases)
-    if ($Registry -and $ProfileName -ne 'hosting') { throw 'A container registry is only used by the hosting profile.' }
+    if ($Registry -and -not (Test-EnvHosting $ProfileName)) { throw 'A container registry is only used by the hosting profile.' }
     return [pscustomobject]@{
         Name = $Name; RunId = $runId; Names = (Get-RunNames $runId); Profile = $ProfileName; Registry = [bool]$Registry
         ServiceBus = [bool]$ServiceBus
@@ -110,6 +133,7 @@ function Get-EnvPlan {
         Sku = $Sku; ExpiresHours = $ExpiresHours; CreatedUtc = $Now.ToUniversalTime()
         ExpiresUtc = $Now.ToUniversalTime().AddHours($ExpiresHours)
         Cost = (Get-EnvCost -ProfileName $ProfileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $Prices -Registry:$Registry -ServiceBus:$ServiceBus)
+        IdleMonthUsd = $(if ($ProfileName -eq 'scale-to-zero') { Get-EnvIdleMonthUsd -Prices $Prices -Registry:$Registry } else { $null })
     }
 }
 
@@ -134,9 +158,13 @@ function Format-EnvPlan {
     $lines += "Environment '$($Plan.Name)'  profile: $($Plan.Profile)  region: $Location"
     $lines += "  resource group : $($Plan.Names.ResourceGroup)"
     $lines += "  SQL server     : $($Plan.Names.SqlServer)"
-    $lines += "  databases      : $(@($Plan.AllDatabases) -join ', ')  ($($Plan.Sku) each)"
-    if ($Plan.Profile -eq 'hosting') {
-        $lines += "  hosting        : Container Apps environment, sample server (2 replicas), migrate job"
+    if ($Plan.Profile -eq 'scale-to-zero') {
+        $lines += "  databases      : app  (serverless GP_S_Gen5_1, auto-pause after 15 min, minimum 0.5 vCore; pauses when idle)"
+        $lines += "  scale to zero  : the sample server scales to zero replicas and wakes on a call (at most 1 replica); busy marker queue 'busy' in Storage account $($Plan.Names.StorageAccount) (no shared key); nothing polls the database for scaling"
+    }
+    else { $lines += "  databases      : $(@($Plan.AllDatabases) -join ', ')  ($($Plan.Sku) each)" }
+    if (Test-EnvHosting $Plan.Profile) {
+        $lines += "  hosting        : Container Apps environment, sample server ($(if ($Plan.Profile -eq 'scale-to-zero') { 'scales to zero, 1 replica at most' } else { '2 replicas' })), migrate job"
         $lines += "  key ring       : Key Vault $($Plan.Names.KeyVault), key and managed identity (the key ring is wrapped)"
         if ($Plan.Registry) {
             $lines += "  image          : built IN Azure (az acr build) into the container registry $($Plan.Names.Registry) (Basic, no admin user, pulled by the managed identity with AcrPull)"
@@ -152,6 +180,9 @@ function Format-EnvPlan {
     $lines += "  expires (UTC)  : $($Plan.ExpiresUtc.ToString('yyyy-MM-dd HH:mm')) ($($Plan.ExpiresHours) h from now; a reminder, see SETUP.md for the sweeper)"
     $lines += ('  ESTIMATED COST : {0:N4} USD per hour, {1:N4} USD for the {2} h expiry period (list prices of prices.json, an estimate, not a bill)' -f $c.PerHourUsd, $c.PeriodUsd, $Plan.ExpiresHours)
     foreach ($l in $c.Lines) { $lines += ('                   {0,-45} {1,8:N4} USD' -f $l.Item, $l.Usd) }
+    if ($null -ne $Plan.IdleMonthUsd) {
+        $lines += ('  IDLE PER MONTH : about {0:N2} USD while the app is at zero replicas and the database is paused (estimate: database storage 2 GB{1}; the Storage account of the marker, a few cents, is not counted; the figures above assume the database active the whole time)' -f $Plan.IdleMonthUsd, $(if ($Plan.Registry) { ' plus 30 days of the registry' } else { '' }))
+    }
     return $lines
 }
 
@@ -307,7 +338,8 @@ function Set-EnvSubscription {
 function Get-EnvRequiredProviders([string]$ProfileName, [switch]$Registry, [switch]$ServiceBus, [switch]$Monitoring) {
     $p = @('Microsoft.Sql')
     if ($Monitoring) { $p += 'Microsoft.Insights' }   # Application Insights, action group, alert rules (CLD-077)
-    if ($ProfileName -eq 'hosting') { $p += @('Microsoft.App', 'Microsoft.OperationalInsights', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity') }
+    if (Test-EnvHosting $ProfileName) { $p += @('Microsoft.App', 'Microsoft.OperationalInsights', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity') }
+    if ($ProfileName -eq 'scale-to-zero') { $p += 'Microsoft.Storage' }   # the busy-marker account (CLD-087)
     if ($Registry) { $p += 'Microsoft.ContainerRegistry' }
     if ($ServiceBus) { $p += 'Microsoft.ServiceBus' }
     return $p
@@ -399,17 +431,17 @@ function Get-EnvRoleNames {
 function Get-PermissionAdvice {
     param([string[]]$Roles, [string]$ProfileName, [switch]$ServiceBus)
     $r = @($Roles | Where-Object { $_ })
-    $needsAssign = ($ProfileName -eq 'hosting' -or $ServiceBus)
+    $needsAssign = ((Test-EnvHosting $ProfileName) -or $ServiceBus)
     if ($r.Count -eq 0) {
         return [pscustomobject]@{ Level = 'unknown'; Message = "Could not read your role assignments: make sure you have Contributor ($(if ($needsAssign) { 'and a role that can create role assignments (Key Vault role, AcrPull for the built image, the Service Bus data roles), for example Owner or User Access Administrator' } else { 'that is enough for the database profile' })) on the subscription." }
     }
     $createsAssignments = @($r | Where-Object { $_ -in 'Owner', 'User Access Administrator', 'Role Based Access Control Administrator' }).Count -gt 0
     $canCreate = @($r | Where-Object { $_ -in 'Owner', 'Contributor' }).Count -gt 0
-    if ($ProfileName -ne 'hosting' -and $ServiceBus) {
+    if (-not (Test-EnvHosting $ProfileName) -and $ServiceBus) {
         if ($createsAssignments -and $canCreate) { return [pscustomobject]@{ Level = 'ok'; Message = '' } }
         return [pscustomobject]@{ Level = 'warn'; Message = "Roles found: $($r -join ', '). -WithServiceBus assigns the roles Azure Service Bus Data Sender and Data Receiver to you, which needs Contributor (or Owner) and Owner, User Access Administrator or Role Based Access Control Administrator on the subscription." }
     }
-    if ($ProfileName -eq 'hosting') {
+    if (Test-EnvHosting $ProfileName) {
         if ($createsAssignments -and $canCreate) { return [pscustomobject]@{ Level = 'ok'; Message = '' } }
         if ($createsAssignments -and -not $canCreate) { return [pscustomobject]@{ Level = 'warn'; Message = "Roles found: $($r -join ', '). Profile hosting also needs Contributor (or Owner) to create the resources." } }
         return [pscustomobject]@{ Level = 'warn'; Message = "Roles found: $($r -join ', '). Profile hosting assigns a Key Vault role (and, when the image is built in Azure, the AcrPull role of the registry) to the managed identity of the sample server, which needs Owner or User Access Administrator (or Role Based Access Control Administrator) on the subscription. Contributor is not enough; use -Profile database or ask for the role. A custom role that can write role assignments also works." }
@@ -572,10 +604,10 @@ function Get-EnvRow {
     $dbCount = 0; [void][int]::TryParse([string]$t.'env-databases', [ref]$dbCount)
     $sku = [string]$t.'env-sku'
     if ($created) { $age = [math]::Round(($Now.ToUniversalTime() - $created).TotalHours, 1) }
-    if ($null -ne $age -and $profileName -in 'database', 'hosting' -and $dbCount -ge 1 -and $sku -in 'S0', 'S1', 'S2') {
-        $hasRegistry = ($profileName -eq 'hosting' -and [string]$t.'env-registry' -ceq 'acr')
+    if ($null -ne $age -and ($profileName -eq 'scale-to-zero' -or ($profileName -in 'database', 'hosting' -and $dbCount -ge 1)) -and $sku -in 'S0', 'S1', 'S2') {
+        $hasRegistry = ((Test-EnvHosting $profileName) -and [string]$t.'env-registry' -ceq 'acr')
         $hasSb = ([string]$t.'env-servicebus' -ceq 'on')
-        $cost = Get-EnvCostSoFar -ProfileName $profileName -Databases $dbCount -Sku $sku -AgeHours $age -Prices $Prices -Registry:$hasRegistry -ServiceBus:$hasSb
+        $cost = Get-EnvCostSoFar -ProfileName $profileName -Databases $(if ($profileName -eq 'scale-to-zero') { 1 } else { $dbCount }) -Sku $sku -AgeHours $age -Prices $Prices -Registry:$hasRegistry -ServiceBus:$hasSb
     }
     $warn = @()
     $name = [string]$t.'env-name'

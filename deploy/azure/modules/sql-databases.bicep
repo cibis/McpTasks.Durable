@@ -29,6 +29,9 @@ param collation string = 'SQL_Latin1_General_CP1_CI_AS'
 @description('Maximum size in bytes. 2 GB is enough for the tests and valid for Standard.')
 param maxSizeBytes int = 2147483648
 
+@description('Scale-to-zero profile (CLD-090): a General Purpose serverless database (GP_S_Gen5_1, 0.5 to 1 vCore) that pauses after 15 idle minutes and bills storage only while paused; then sku is ignored. false (the default) = the DTU database of sku, exactly as before.')
+param serverless bool = false
+
 resource server 'Microsoft.Sql/servers@2023-08-01-preview' existing = {
   name: serverName
 }
@@ -38,16 +41,24 @@ resource databases 'Microsoft.Sql/servers/databases@2023-08-01-preview' = [for n
   name: name
   location: location
   tags: tags
-  sku: {
+  sku: serverless ? {
+    name: 'GP_S_Gen5_1'
+    tier: 'GeneralPurpose'
+    family: 'Gen5'
+    capacity: 1
+  } : {
     name: sku
     tier: 'Standard'
   }
-  properties: {
+  properties: union({
     collation: collation
     maxSizeBytes: maxSizeBytes
     zoneRedundant: false
     requestedBackupStorageRedundancy: 'Local'
-  }
+  }, serverless ? {
+    autoPauseDelay: 15
+    minCapacity: json('0.5')
+  } : {})
 }]
 
 output databaseNames array = [for (name, i) in databaseNames: databases[i].name]

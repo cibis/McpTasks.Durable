@@ -60,6 +60,10 @@ param(
     # receivers of the action group: your own values, none by default.
     [switch]$DeployMonitoring,
     [string[]]$AlertEmails = @(),
+    # Opt-in (CLD-084), never passed by the CI: the scale-to-zero profile (needs -DeployHosting; pass the same switch in
+    # every deployment of a run): the app scales to 0 replicas (maxReplicas 1), the busy-marker Storage account
+    # (name Get-StorageAccountName) with its queue and roles. Refused with -EnableQueueScaling (CLD-085).
+    [switch]$ScaleToZero,
     [switch]$DryRun
 )
 
@@ -74,6 +78,10 @@ if ($DeployHosting) {
     if (-not $Image) { throw 'DeployHosting needs -Image.' }
     if ($AllowedIpRanges.Count -lt 1) { throw 'DeployHosting needs -AllowedIpRanges: the sample server has no authentication.' }
     if ($Database -cnotmatch '^[a-z0-9][a-z0-9-]{0,39}$') { throw 'DeployHosting needs -Database (an existing database of this run).' }
+}
+if ($ScaleToZero -and -not $DeployHosting) { throw '-ScaleToZero needs -DeployHosting (it scales the sample server to zero). Nothing was created.' }
+if ($ScaleToZero -and $EnableQueueScaling) {
+    throw '-EnableQueueScaling is refused with -ScaleToZero: the mssql queue rule queries the database about every 30 seconds and would stop the serverless database from pausing. Nothing was created.'
 }
 if ($DataPrincipalId -and -not $DryRun -and $DataPrincipalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') {
     throw "-DataPrincipalId '$DataPrincipalId' is not an object id (GUID)."
@@ -91,6 +99,9 @@ if ($DryRun) {
     }
     if ($DeployMonitoring -and $DeployHosting) {
         Write-Host "[dry-run] monitoring (CLD-077): workspace-based Application Insights, its connection string as a secret of the app (APPLICATIONINSIGHTS_CONNECTION_STRING), an action group with $(@($AlertEmails).Count) e-mail receiver(s), alert rules (see SETUP.md section 25)"
+    }
+    if ($ScaleToZero) {
+        Write-Host "[dry-run] scale to zero (CLD-084): Storage account $($names.StorageAccount) (no shared key) with the queue busy; roles Storage Queue Data Message Sender and Reader for the managed identity; the app scales to 0 replicas (maxReplicas 1) on an HTTP rule and a queue rule on the busy marker, never the mssql rule"
     }
     if ($DeployHosting) { Write-Host "[dry-run] sample server provider sqlserver$(if ($DeployServiceBus) { ", with the signal broker on $($names.AppServiceBus)" })" }
     Write-Host "[dry-run] parameter expiresAt = '$ExpiresAt'$(if (-not $ExpiresAt) { ' (empty: the template computes expires from the deployment time)' })"
@@ -147,6 +158,9 @@ $parameters = [ordered]@{
     dataPrincipalType       = @{ value = $DataPrincipalType }
     deployMonitoring        = @{ value = [bool]$DeployMonitoring }
     alertEmails             = @{ value = @($AlertEmails | Where-Object { $_ }) }
+    scaleToZero             = @{ value = [bool]$ScaleToZero }
+    busyStorageName         = @{ value = $(if ($ScaleToZero) { $names.StorageAccount } else { '' }) }
+    maxReplicas             = @{ value = $(if ($ScaleToZero) { 1 } else { 4 }) }
 }
 $doc = [ordered]@{
     '$schema'      = 'https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentParameters.json#'

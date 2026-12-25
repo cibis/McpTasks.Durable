@@ -4,6 +4,7 @@
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Databases 3 -Sku S1
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting       # builds the sample image IN Azure (az acr build)
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting -Image ghcr.io/<owner>/<image>:<tag>   # external image
+#   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile scale-to-zero   # the sample server at zero replicas, a serverless database
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -DryRun                 # prints every az command, creates nothing
 #
 #   .\eng\azure\Start-AzureEnv.ps1 -Name dev1 -Profile hosting -WithBoard   # also the runtime board on http://127.0.0.1:18090
@@ -28,6 +29,13 @@
 # group and builds the image there with `az acr build` (no GitHub, no local Docker, no registry credential: the
 # managed identity pulls with AcrPull); with -Image no registry is created (CLD-056).
 #
+# scale-to-zero (CLD-084 to CLD-092, opt-in): the hosting profile with ONLY the database `app`, a serverless database (auto-pause
+# after 15 minutes, minimum 0.5 vCore), the sample server at zero replicas when idle (a client call wakes it; a queue rule on
+# the busy marker in a Storage account keeps it while tasks run; at most 1 replica) and no polling of the database for scaling.
+# It refuses -WithBoard (the board reads the database and keeps it awake), -WithMonitoring and -WithServiceBus (fixed costs)
+# and any -Databases other than the default. -Image is optional exactly as for hosting. Still an on-demand developer
+# environment: tags, expiry and the sweeper are the same; not a production template.
+#
 # Before anything is created: prerequisite check, the plan with the ESTIMATED COST PER HOUR and for the expiry
 # period, and a confirmation (`Create? (y/N)`) unless -Yes. The SQL administrator password is generated here,
 # never printed, and saved with the connection strings to .secrets/azure-env-<name>.json (gitignored, restricted
@@ -39,7 +47,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Name,
-    [ValidateSet('database', 'hosting')][string]$Profile = 'database',
+    [ValidateSet('database', 'hosting', 'scale-to-zero')][string]$Profile = 'database',
     [ValidateRange(1, 6)][int]$Databases = 1,
     [string]$Location = $env:MCPTASKS_AZURE_LOCATION,
     [string]$Subscription = '',
@@ -69,7 +77,14 @@ $profileName = $Profile
 # 1. Arguments that can be checked without Azure.
 Assert-EnvName $Name
 $Location = Resolve-EnvLocation $Location
-[void](Get-EnvDatabaseNames -ProfileName $profileName -Databases $Databases)   # throws on too many
+$scaleToZero = ($profileName -eq 'scale-to-zero')
+$isHosting = Test-EnvHosting $profileName
+if ($scaleToZero) {
+    if ($WithBoard) { throw "-WithBoard is refused with -Profile scale-to-zero: the board reads the task database and would keep the serverless database awake (and the profile exists to let it pause). Nothing was created." }
+    if ($WithMonitoring) { throw "-WithMonitoring is refused with -Profile scale-to-zero: alert rules and Application Insights have fixed monthly costs that defeat a profile whose point is to cost almost nothing while idle. Nothing was created." }
+    if ($WithServiceBus) { throw "-WithServiceBus is refused with -Profile scale-to-zero: a Service Bus namespace is billed per hour whatever the load and the profile exists to cost almost nothing while idle. Nothing was created." }
+}
+[void](Get-EnvDatabaseNames -ProfileName $profileName -Databases $Databases)   # throws on too many (and on -Databases with scale-to-zero)
 if ($WithBoard -and $profileName -ne 'hosting') {
     throw "-WithBoard needs -Profile hosting (the board reads the task database 'app' that only the hosting profile creates). Nothing was created."
 }
@@ -77,11 +92,11 @@ if ($WithMonitoring -and $profileName -ne 'hosting') {
     throw "-WithMonitoring needs -Profile hosting (it monitors the sample server). Nothing was created."
 }
 # The image: an external one (-Image, no registry) or, for hosting without it, built in Azure into the run's registry.
-$buildImage = ($profileName -eq 'hosting' -and -not $Image)
-if ($profileName -eq 'hosting' -and $Image) {
+$buildImage = ($isHosting -and -not $Image)
+if ($isHosting -and $Image) {
     if ($Image -cnotmatch '^[A-Za-z0-9._/:@-]+$') { throw "Invalid -Image '$Image'." }
 }
-if ($profileName -ne 'hosting') { $Image = '' }
+if (-not $isHosting) { $Image = '' }
 $prices = Get-EnvPrices
 $plan = Get-EnvPlan -Name $Name -ProfileName $profileName -Databases $Databases -Sku $Sku -ExpiresHours $ExpiresHours -Prices $prices -Registry:$buildImage `
     -ServiceBus:$WithServiceBus
@@ -192,18 +207,18 @@ try {
         if ($WithServiceBus) {
             # namespace: the tests'; appNamespace: the sample server's own (hosting), never handed to the tests.
             $doc['serviceBus'] = [ordered]@{ namespace = [string]$o.serviceBusNamespace.value }
-            if ($profileName -eq 'hosting') { $doc['serviceBus']['appNamespace'] = [string]$o.appServiceBusNamespace.value }
+            if ($isHosting) { $doc['serviceBus']['appNamespace'] = [string]$o.appServiceBusNamespace.value }
         }
-        if ($profileName -eq 'hosting') { $doc['appName'] = 'ca-sample' }
-        if ($profileName -eq 'hosting') { $doc['appDatabase'] =[ordered]@{ name = 'app'; connectionString = (New-EnvConnectionString $o.sqlServerFqdn.value 'app' $o.sqlAdminLogin.value $password) } }
+        if ($isHosting) { $doc['appName'] = 'ca-sample' }
+        if ($isHosting) { $doc['appDatabase'] =[ordered]@{ name = 'app'; connectionString = (New-EnvConnectionString $o.sqlServerFqdn.value 'app' $o.sqlAdminLogin.value $password) } }
         $how = Save-EnvSecrets -Path $secretsPath -Document $doc
         Write-Host "Secrets file written ($how)."
     }
 
     Write-Host "== 2. databases ($(@($plan.AllDatabases) -join ', '))"
-    & "$PSScriptRoot/New-RunDatabase.ps1" -RunId $runId -Phase dev -Names @($plan.AllDatabases) -Sku $Sku -RunnerIp $ip -DryRun:$DryRun
+    & "$PSScriptRoot/New-RunDatabase.ps1" -RunId $runId -Phase dev -Names @($plan.AllDatabases) -Sku $Sku -RunnerIp $ip -Serverless:$scaleToZero -DryRun:$DryRun
 
-    if ($profileName -eq 'hosting') {
+    if ($isHosting) {
         if ($buildImage) {
             Write-Host "== 3. image: build in Azure into the registry $($names.Registry) (az acr build)"
             Invoke-EnvImageBuild -Registry $names.Registry -Image $Image -DryRun:$DryRun
@@ -217,18 +232,19 @@ try {
         $global:LASTEXITCODE = 0
         & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
             -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -AllowAzureServices -DeployHosting -SkipApp `
-            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app @svcArgs -DryRun:$DryRun
+            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -ScaleToZero:$scaleToZero -Database app @svcArgs -DryRun:$DryRun
         Write-Host '== 5. migrate'
         & "$PSScriptRoot/Invoke-AzureMigrate.ps1" -RunId $runId -DryRun:$DryRun
         if (-not $DryRun -and $LASTEXITCODE -ne 0) { throw 'The migrate job failed.' }
         Write-Host '== 6. sample server'
         & "$PSScriptRoot/Invoke-AzureUp.ps1" -RunId $runId -Location $Location -Owner $owner -ExpiresHours $ExpiresHours `
             -RunnerIp $ip -Purpose mcptasks-dev -ExtraTags $tags -ExpiresAt $expiresAt -AllowAzureServices -DeployHosting `
-            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -Database app @svcArgs -DryRun:$DryRun
+            -Image $Image -CreateRegistry:$buildImage -AllowedIpRanges $range -ScaleToZero:$scaleToZero -Database app @svcArgs -DryRun:$DryRun
         if ($DryRun) { Write-Host '[dry-run] wait until <base url>/health/ready answers 200 (Wait-AzureApp.ps1)' }
         else {
             $global:LASTEXITCODE = 0
-            & "$PSScriptRoot/Wait-AzureApp.ps1" -RunId $runId
+            # scale-to-zero: the first call wakes the app and a paused database (up to 120 s of database wait, then the start): more time.
+            & "$PSScriptRoot/Wait-AzureApp.ps1" -RunId $runId -TimeoutSeconds $(if ($scaleToZero) { 600 } else { 300 })
             if ($LASTEXITCODE -ne 0) { throw 'The sample server did not become ready.' }
             $baseUrl = [string][Environment]::GetEnvironmentVariable('MCPTASKS_AZURE_BASE_URL', 'Process')
             $doc['baseUrl'] = $baseUrl
@@ -268,16 +284,18 @@ if ($DryRun) { Write-Host "[dry-run] done. A real run ends with the lines below 
 else { Write-Host "Environment '$Name' is ready (profile $profileName). Estimated cost $($plan.Cost.PerHourUsd.ToString('N4', [Globalization.CultureInfo]::InvariantCulture)) USD per hour. The expiry tag ($($plan.ExpiresUtc.ToString('yyyy-MM-dd HH:mm')) UTC) is only a reminder: drop the environment yourself." }
 Write-Host "Secrets file (contains the SQL password and connection strings; gitignored$(if ($how) { "; $how" })):"
 Write-Host "  $secretsPath"
-Write-Host 'Load a database into the SQL Server tests (external mode) in PowerShell; nothing secret is printed:'
-Get-EnvLoadCommands -Path $secretsPath -Count @($plan.TestDatabases).Count | ForEach-Object { Write-Host "  $_" }
-Write-Host '  .\eng\test-azure-fast.ps1          # SQL Server conformance against that database'
+if (-not $scaleToZero) {
+    Write-Host 'Load a database into the SQL Server tests (external mode) in PowerShell; nothing secret is printed:'
+    Get-EnvLoadCommands -Path $secretsPath -Count @($plan.TestDatabases).Count | ForEach-Object { Write-Host "  $_" }
+    Write-Host '  .\eng\test-azure-fast.ps1          # SQL Server conformance against that database'
+}
 if ($WithServiceBus) {
     Write-Host 'Load the Service Bus namespace (not a secret; the tests sign in with your az login):'
     Get-EnvServiceLoadCommands -Path $secretsPath -ServiceBus:$WithServiceBus | ForEach-Object { Write-Host "  $_" }
     Write-Host '  .\eng\test-azure-fast.ps1 -Tier broker   # Service Bus broker tests'
     Write-Host '  (a fresh data role can need some minutes before the first request is allowed)'
 }
-if ($profileName -eq 'hosting') {
+if ($isHosting) {
     $shown = if ($baseUrl) { $baseUrl } else { '<https url of the sample server, printed by a real run>' }
     Write-Host "Sample server: $shown   (reachable only from: $range)"
     if ($buildImage) {
@@ -289,6 +307,9 @@ if ($WithBoard) {
     if ($boardUrl) { Write-Host "Runtime board: $boardUrl   (this machine only, no login; read-only user $($script:BoardUser); stopped by Stop-AzureEnv.ps1)" }
     elseif ($DryRun) { Write-Host "Runtime board: http://127.0.0.1:$BoardPort   (a real run prints it after the health check)" }
     else { Write-Host "Runtime board NOT started. The environment is ready; try again with: .\eng\azure\Show-AzureBoard.ps1 -Name $Name" }
+}
+if ($scaleToZero) {
+    Write-Host 'Scale to zero: with no call and no running task the sample server stops (0 replicas) and the database pauses after 15 minutes; the next call wakes both (the first answer can take a few minutes). Idle estimate per month is in the plan above.'
 }
 Write-Host 'See your environments:   .\eng\azure\Show-AzureEnv.ps1'
 Write-Host "Drop it when done:       .\eng\azure\Stop-AzureEnv.ps1 -Name $Name"

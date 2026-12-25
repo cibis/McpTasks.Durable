@@ -3,7 +3,8 @@
 // image it also creates the run's container registry (CLD-056, deployRegistry). Opt-in, off by default (the CI
 // tiers are unchanged): the Service Bus namespace of the signal broker (CLD-067, deployServiceBus), with data roles
 // for the test identity and the app identity (CLD-068). Opt-in, off by default: monitoring (CLD-077, deployMonitoring):
-// Application Insights on the hosting workspace, an action group and the alert rules.
+// Application Insights on the hosting workspace, an action group and the alert rules. Opt-in, off by default: the
+// scale-to-zero profile (CLD-084, scaleToZero): the app scales to 0 replicas, with the busy-marker Storage account.
 // Everything lives in the group, so deleting the group removes everything (eng/azure/Invoke-AzureDown.ps1).
 //   az deployment sub create -l <location> -f main.bicep -p @main.parameters.json
 // Databases are NOT created here: each test phase deploys modules/sql-databases.bicep and deletes it after.
@@ -117,7 +118,18 @@ param alertEmails array = []
 @description('false deploys the alert rules disabled.')
 param alertRulesEnabled bool = true
 
+@description('Opt-in (CLD-084), needs deployHosting: the scale-to-zero profile. The app scales to 0 replicas (an HTTP call wakes it; a Storage queue rule on the busy marker keeps it while tasks run), never uses the mssql queue rule, and gets the busy-marker and database-wait settings. Creates the busy-marker Storage account. Pair it with a serverless database (modules/sql-databases.bicep, serverless) so that nothing keeps the database awake. Off by default. Pass the same value in every deployment of a run.')
+param scaleToZero bool = false
+
+@description('Storage account of the busy marker (3 to 24 lowercase letters and digits, globally unique); the scripts derive it from the run ID (Get-StorageAccountName). Required when scaleToZero is true.')
+param busyStorageName string = ''
+
+@description('Upper bound of replicas of the sample server. The scale-to-zero profile passes 1 (Azure cannot choose which replica to remove).')
+@minValue(1)
+param maxReplicas int = 4
+
 var monitoringOn = deployHosting && deployMonitoring
+var scaleToZeroOn = deployHosting && scaleToZero
 
 var tags = union(extraTags, {
   purpose: purpose
@@ -251,15 +263,33 @@ module monitoring 'modules/monitoring.bicep' = if (monitoringOn) {
   }
 }
 
+// Busy-marker queue of the scale-to-zero profile (CLD-087): Storage account, queue `busy` and the two queue data roles
+// of the app identity. Opt-in.
+module busyQueue 'modules/storage-queue.bicep' = if (scaleToZeroOn) {
+  scope: group
+  name: 'storage-queue'
+  params: {
+    location: location
+    tags: tags
+    accountName: busyStorageName
+    principalId: keyVault.?outputs.identityPrincipalId ?? ''
+  }
+}
+
 module hosting 'modules/container-apps.bicep' = if (deployHosting) {
   scope: group
   name: 'hosting'
   // The data roles of the identity exist before the app and the job start with the broker: the output used below
-  // makes the hosting wait for the app namespace module.
+  // makes the hosting wait for the app namespace module (and, the same way, for the queue module with the roles of the
+  // scale rule).
   dependsOn: [
     registryPull
   ]
   params: {
+    scaleToZero: scaleToZeroOn
+    busyStorageAccountName: busyQueue.?outputs.accountName ?? ''
+    busyQueueName: busyQueue.?outputs.queueName ?? 'busy'
+    maxReplicas: maxReplicas
     workspaceName: hostingWorkspace.?outputs.workspaceName ?? 'log-mcptasks'
     appInsightsConnectionString: monitoring.?outputs.connectionString ?? ''
     serviceBusNamespace: appServiceBus.?outputs.fullyQualifiedNamespace ?? ''

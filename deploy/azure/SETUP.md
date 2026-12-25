@@ -98,7 +98,7 @@ Do these first, in this order; they cost nothing.
    ```powershell
    az login
    az account set --subscription <subscription-id>
-   foreach ($ns in 'Microsoft.App','Microsoft.Sql','Microsoft.OperationalInsights','Microsoft.Consumption','Microsoft.KeyVault','Microsoft.ManagedIdentity','Microsoft.ContainerRegistry','Microsoft.ServiceBus','Microsoft.Insights') { az provider register --namespace $ns }
+   foreach ($ns in 'Microsoft.App','Microsoft.Sql','Microsoft.OperationalInsights','Microsoft.Consumption','Microsoft.KeyVault','Microsoft.ManagedIdentity','Microsoft.ContainerRegistry','Microsoft.ServiceBus','Microsoft.Insights','Microsoft.Storage') { az provider register --namespace $ns }
    az provider show --namespace Microsoft.App --query registrationState --output tsv   # Registered
    ```
    <!-- drift:providers:end -->
@@ -107,7 +107,8 @@ Do these first, in this order; they cost nothing.
    `Registered`. The `database` profile needs only `Microsoft.Sql`; `Microsoft.Consumption` is for the budget
    (section 9); `Microsoft.ContainerRegistry` is used only when the sample image is built in Azure (section 20);
    `Microsoft.ServiceBus` only by the broker tier (section 23); `Microsoft.Insights` only by the optional
-   monitoring module (section 25).
+   monitoring module (section 25); `Microsoft.Storage` only by the opt-in scale-to-zero profile
+   (`Start-AzureEnv.ps1 -Profile scale-to-zero`, the account of its busy marker).
 4. **Tools** on your machine: Azure CLI 2.60 or later with Bicep (`az bicep install`) **(verify the minimum)**,
    PowerShell 5.1 or 7, the .NET SDK from `global.json`, Docker (for the local tests).
 5. **Rights.** **Contributor** on the subscription is enough for the `database` profile. The `hosting` profile
