@@ -8,9 +8,12 @@
 //  - No shared key (allowSharedKeyAccess false): the app and the scale rule sign in with the user-assigned identity only.
 //    No account key or connection string exists anywhere.
 //  - The queue is created HERE; the app never creates it (REF-046).
-//  - Roles at the scope of the account for the identity of the app: "Storage Queue Data Message Sender" (the marker) and
-//    "Storage Queue Data Reader" (the scale rule reads the message count). Whether Reader is enough for the scale rule or
-//    "Storage Queue Data Contributor" is needed is verified in the Azure test (CLD-089, verify).
+//  - ONE role at the scope of the account for the identity of the app: "Storage Queue Data Contributor". The app sends the
+//    marker and CLEARS the queue when idle (the scaler reads only the approximate message count, so expired messages would
+//    keep it above zero, REF-046, REF-050), and the scale rule reads the count. Measured in Azure: the scaler's reads work
+//    with Reader and sends work with Message Sender; the data action that Clear Messages needs is not documented on the REST
+//    page, and the account holds only the marker queue, so one broad role is used (clear with Contributor: verify in the
+//    next Azure run, CLD-089).
 //    Writing the assignments needs Owner, User Access Administrator or Role Based Access Control Administrator.
 //  - Cost: a few cents a month for the messages and the operations (not counted in the estimate, CLD-092).
 
@@ -34,8 +37,7 @@ param queueName string = 'busy'
 param principalId string
 
 // Built-in role IDs: public values, not tenant values.
-var queueSenderRoleId = 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a'   // Storage Queue Data Message Sender
-var queueReaderRoleId = '19e7f393-937e-4f77-808e-94535e297925'   // Storage Queue Data Reader
+var queueContributorRoleId = '974c5e8b-45b9-4653-ba55-5b416a2d0dcb'   // Storage Queue Data Contributor
 
 resource account 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: accountName
@@ -63,21 +65,11 @@ resource busyQueue 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-
   name: queueName
 }
 
-resource sender 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+resource contributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: account
-  name: guid(account.id, principalId, queueSenderRoleId)
+  name: guid(account.id, principalId, queueContributorRoleId)
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', queueSenderRoleId)
-    principalId: principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-resource reader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: account
-  name: guid(account.id, principalId, queueReaderRoleId)
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', queueReaderRoleId)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', queueContributorRoleId)
     principalId: principalId
     principalType: 'ServicePrincipal'
   }

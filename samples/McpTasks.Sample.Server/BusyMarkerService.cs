@@ -77,6 +77,19 @@ internal sealed class BusyMarkerService : BackgroundService
                     .ConfigureAwait(false);
                 _logger.BusyMarkerSent();
             }
+            else
+            {
+                // The scaler counts expired messages that Storage has not deleted yet: clear, so the count is 0.
+                try
+                {
+                    await _queue.ClearMessagesAsync(ct).ConfigureAwait(false);
+                    _logger.BusyMarkerCleared();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.BusyMarkerClearFailed(ex.GetType().Name);
+                }
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

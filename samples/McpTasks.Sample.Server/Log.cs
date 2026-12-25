@@ -56,4 +56,10 @@ internal static partial class Log
 
     [LoggerMessage(13, LogLevel.Debug, "Busy marker sent.")]
     public static partial void BusyMarkerSent(this ILogger logger);
+
+    [LoggerMessage(14, LogLevel.Warning, "Clearing the busy marker queue failed: error {ErrorType}.")]
+    public static partial void BusyMarkerClearFailed(this ILogger logger, string errorType);
+
+    [LoggerMessage(15, LogLevel.Debug, "Busy marker queue cleared.")]
+    public static partial void BusyMarkerCleared(this ILogger logger);
 }

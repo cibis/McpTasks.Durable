@@ -65,8 +65,9 @@ it is validated locally.
   SQL Server only, default `scaleToZero` false. The queue rule (`azureQueue` on the busy marker, identity of the app) and an
   explicit HTTP rule are always on; the `mssql` queued-tasks rule is NEVER present with it (it polls the database every 30 s
   and keeps the serverless database awake), and the script refuses `-EnableQueueScaling`, `-WithBoard`, `-WithMonitoring` and
-  `-WithServiceBus`. `maxReplicas` is 1 (Azure cannot choose which replica a scale-in removes). The Storage account has shared
-  key access off and only the two queue data roles (Sender, Reader) for the app identity; no key anywhere. The serving
+  `-WithServiceBus`. `maxReplicas` is 1 (Azure cannot choose which replica a scale-in removes; and clearing the marker queue when idle is per
+  queue, so with more replicas an idle replica could clear a busy replica's message). The Storage account has shared
+  key access off and ONE role, Storage Queue Data Contributor, for the app identity (it sends and clears); no key anywhere. The serving
   container only gets the busy-marker and database-wait settings; the startup probe is 300 s. Still the on-demand developer
   environment, not a production template: tags, expiry and the sweeper apply, everything is in the run's group.
 - **Role check** (CLD-058): the object id of the signed-in user is the assignee (`Get-RoleAssigneeCandidates`); advisory only.

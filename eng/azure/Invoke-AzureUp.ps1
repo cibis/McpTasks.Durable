@@ -101,7 +101,7 @@ if ($DryRun) {
         Write-Host "[dry-run] monitoring (CLD-077): workspace-based Application Insights, its connection string as a secret of the app (APPLICATIONINSIGHTS_CONNECTION_STRING), an action group with $(@($AlertEmails).Count) e-mail receiver(s), alert rules (see SETUP.md section 25)"
     }
     if ($ScaleToZero) {
-        Write-Host "[dry-run] scale to zero (CLD-084): Storage account $($names.StorageAccount) (no shared key) with the queue busy; roles Storage Queue Data Message Sender and Reader for the managed identity; the app scales to 0 replicas (maxReplicas 1) on an HTTP rule and a queue rule on the busy marker, never the mssql rule"
+        Write-Host "[dry-run] scale to zero (CLD-084): Storage account $($names.StorageAccount) (no shared key) with the queue busy; role Storage Queue Data Contributor for the managed identity; the app scales to 0 replicas (maxReplicas 1) on an HTTP rule and a queue rule on the busy marker, never the mssql rule"
     }
     if ($DeployHosting) { Write-Host "[dry-run] sample server provider sqlserver$(if ($DeployServiceBus) { ", with the signal broker on $($names.AppServiceBus)" })" }
     Write-Host "[dry-run] parameter expiresAt = '$ExpiresAt'$(if (-not $ExpiresAt) { ' (empty: the template computes expires from the deployment time)' })"
