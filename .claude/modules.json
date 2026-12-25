@@ -147,7 +147,8 @@
         "tests/McpTasks.Durable.Tests/**",
         "tests/McpTasks.Durable.PostgreSql.Tests/**",
         "tests/McpTasks.Durable.SqlServer.Tests/**",
-        "tests/McpTasks.Durable.AzureServiceBus.Tests/**"
+        "tests/McpTasks.Durable.AzureServiceBus.Tests/**",
+        "tests/McpTasks.Sample.Server.Tests/**"
       ]
     },
     "system-tests": {

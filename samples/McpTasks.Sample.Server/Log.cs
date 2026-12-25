@@ -37,4 +37,14 @@ internal static partial class Log
 
     [LoggerMessage(7, LogLevel.Error, "Preparing the Data Protection key ring failed.")]
     public static partial void KeyRingFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(8, LogLevel.Information, "Waiting for the database for up to {Seconds} s (Sample:DatabaseWaitSeconds).")]
+    public static partial void DatabaseWaitStarted(this ILogger logger, int seconds);
+
+    [LoggerMessage(9, LogLevel.Warning,
+        "The database did not answer: attempt {Attempt}, {Elapsed:F1} s elapsed, error {ErrorType}.")]
+    public static partial void DatabaseWaitAttemptFailed(this ILogger logger, int attempt, double elapsed, string errorType);
+
+    [LoggerMessage(10, LogLevel.Information, "The database answered after {Elapsed:F1} s.")]
+    public static partial void DatabaseWaitReady(this ILogger logger, double elapsed);
 }

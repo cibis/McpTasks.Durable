@@ -29,6 +29,8 @@ if ($results[0].Exit -ne 0) { exit $results[0].Exit }
 
 Invoke-Step 'core unit tests' @(
     'test', '--project', 'tests/McpTasks.Durable.Tests', '--no-build')
+Invoke-Step 'sample server unit tests (database wait; no Docker)' @(
+    'test', '--project', 'tests/McpTasks.Sample.Server.Tests', '--no-build')
 Invoke-Step 'PostgreSQL provider and conformance tests' @(
     'test', '--project', 'tests/McpTasks.Durable.PostgreSql.Tests', '--no-build')
 Invoke-Step 'system-test harness unit tests (no Docker, no Azure)' @(

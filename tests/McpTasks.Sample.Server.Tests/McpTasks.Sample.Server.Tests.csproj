@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Unit tests for the sample server's database wait (REF-043..045). Written from docs/specs only. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\samples\McpTasks.Sample.Server\McpTasks.Sample.Server.csproj" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+
+</Project>

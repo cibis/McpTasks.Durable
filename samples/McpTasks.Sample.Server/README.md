@@ -94,6 +94,7 @@ dotnet run
 | `Sample__InstanceName` | `CONTAINER_APP_REPLICA_NAME` if set (Azure Container Apps), else the machine (container host) name | The name in logs, tool results and the `name` label. Compose sets `app1`, `app2` explicitly. |
 | `Sample__TrustOwnerHeader` | `false` | See **Callers**. |
 | `Sample__ExposeMetrics` | `false` | Serves `/sample/metrics`. |
+| `Sample__DatabaseWaitSeconds` | `0` (off) | SQL Server only, 0 to 600. Before serving, waits up to this many seconds for the database to answer (retries 2 s, doubling, at most 15 s apart), for a serverless Azure SQL database that auto-paused. Not applied to `migrate` or `prestop`. If it expires, the server does not start. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (off) | Optional (REF-041). When set, exports the library's metrics and traces over OTLP (e.g. `http://localhost:4317`); the other standard `OTEL_EXPORTER_OTLP_*` variables apply. See `docs/guides/monitoring.md`. |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | unset (off) | Optional (REF-041). When set, exports the same metrics and traces to Azure Monitor / Application Insights. |
 | `Sample__DataProtectionApplicationName` | `mcp-tasks-sample` | Must be equal on all instances. |

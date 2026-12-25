@@ -19,4 +19,12 @@ internal sealed class SampleOptions
 
     /// <summary>Serves the library's metrics as JSON at <c>/sample/metrics</c>.</summary>
     public bool ExposeMetrics { get; set; }
+
+    /// <summary>
+    /// Seconds to wait for the SQL Server database before the server starts serving (a serverless
+    /// database that auto-paused needs up to about a minute to resume). 0 (default) = off; valid 0..600.
+    /// SQL Server only; never applies to <c>migrate</c> or <c>prestop</c>.
+    /// </summary>
+    /// <remarks>REF-043</remarks>
+    public int DatabaseWaitSeconds { get; set; }
 }

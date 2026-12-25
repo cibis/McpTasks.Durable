@@ -32,6 +32,19 @@ if (!sqlServer && !string.Equals(provider, "postgresql", StringComparison.Ordina
         $"Tasks:Provider '{provider}' is not supported by this sample. Use 'postgresql' or 'sqlserver'.");
 }
 
+// REF-043: the optional database wait is checked at startup.
+if (sample.DatabaseWaitSeconds is < 0 or > 600)
+{
+    throw new InvalidOperationException(
+        $"Sample:DatabaseWaitSeconds is {sample.DatabaseWaitSeconds}; it must be between 0 and 600.");
+}
+
+if (sample.DatabaseWaitSeconds > 0 && !sqlServer)
+{
+    throw new InvalidOperationException(
+        "Sample:DatabaseWaitSeconds is for SQL Server only (Tasks:Provider=sqlserver). Set it to 0 for PostgreSQL.");
+}
+
 // REF-040: the optional Service Bus broker replaces the polling between instances. It signs in
 // with the managed identity or the developer's own sign-in.
 var serviceBusNamespace = builder.Configuration["ServiceBus:Namespace"];
@@ -179,6 +192,22 @@ if (await app.RunDurableTasksCommandAsync(args) is { } exitCode)
     }
 
     return exitCode;
+}
+
+// REF-043: optional wait for a resuming SQL Server database, only when about to serve.
+if (sample.DatabaseWaitSeconds > 0)
+{
+    var waitConnectionString = RequiredConnectionString(app.Configuration);
+    await DatabaseWait.RunAsync(
+        async ct =>
+        {
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection(waitConnectionString);
+            await connection.OpenAsync(ct);
+        },
+        TimeSpan.FromSeconds(sample.DatabaseWaitSeconds),
+        TimeProvider.System,
+        app.Logger,
+        app.Lifetime.ApplicationStopping);
 }
 
 if (!keysProtected && !app.Environment.IsDevelopment())

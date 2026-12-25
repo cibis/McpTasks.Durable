@@ -10,6 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- REF-044: the tests of DatabaseWait (a test project to come). -->
+    <InternalsVisibleTo Include="McpTasks.Sample.Server.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The providers bring the core package, the MCP SDK and their database drivers. -->
     <ProjectReference Include="..\..\src\McpTasks.Durable.PostgreSql\McpTasks.Durable.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\McpTasks.Durable.SqlServer\McpTasks.Durable.SqlServer.csproj" />
