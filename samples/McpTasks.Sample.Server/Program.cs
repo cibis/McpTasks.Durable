@@ -70,6 +70,32 @@ if (!string.IsNullOrWhiteSpace(serviceBusNamespace))
         });
 }
 
+// REF-046, REF-049: the optional busy marker. Hosted services start only in app.RunAsync, which
+// migrate and prestop never reach, so the marker runs only when the server serves.
+if (!string.IsNullOrWhiteSpace(sample.BusyMarker.StorageAccount))
+{
+    var markerAccount = sample.BusyMarker.StorageAccount.Trim();
+    var markerQueue = string.IsNullOrWhiteSpace(sample.BusyMarker.QueueName) ? "busy" : sample.BusyMarker.QueueName.Trim();
+    if (!System.Text.RegularExpressions.Regex.IsMatch(markerAccount, "^[a-z0-9]{3,24}$"))
+    {
+        throw new InvalidOperationException(
+            $"Sample:BusyMarker:StorageAccount '{markerAccount}' is not a storage account name: use 3 to 24 lowercase letters and digits.");
+    }
+
+    if (markerQueue.Length is < 3 or > 63
+        || !System.Text.RegularExpressions.Regex.IsMatch(markerQueue, "^[a-z0-9]+(-[a-z0-9]+)*$"))
+    {
+        throw new InvalidOperationException(
+            $"Sample:BusyMarker:QueueName '{markerQueue}' is not a queue name: use 3 to 63 lowercase letters, digits and single dashes.");
+    }
+
+    var markerClient = new Azure.Storage.Queues.QueueClient(
+        new Uri($"https://{markerAccount}.queue.core.windows.net/{markerQueue}"),
+        AzureIdentity.Credential(builder.Configuration));
+    builder.Services.AddSingleton(markerClient);
+    builder.Services.AddHostedService<BusyMarkerService>();
+}
+
 builder.Services
     .AddMcpServer()
     .WithHttpTransport(o => o.Stateless = true)

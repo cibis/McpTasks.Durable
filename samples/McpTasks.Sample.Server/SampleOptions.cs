@@ -27,4 +27,24 @@ internal sealed class SampleOptions
     /// </summary>
     /// <remarks>REF-043</remarks>
     public int DatabaseWaitSeconds { get; set; }
+
+    /// <summary>
+    /// Section <c>Sample:BusyMarker</c>: the scale-to-zero busy marker. Off unless
+    /// <see cref="BusyMarkerOptions.StorageAccount"/> is not blank.
+    /// </summary>
+    /// <remarks>REF-046, REF-047</remarks>
+    public BusyMarkerOptions BusyMarker { get; set; } = new();
+
+    /// <summary>Settings of the busy marker.</summary>
+    /// <remarks>REF-046, REF-047</remarks>
+    internal sealed class BusyMarkerOptions
+    {
+        /// <summary>The Storage account name (3 to 24 lowercase letters and digits). Blank = off.</summary>
+        /// <remarks>REF-046</remarks>
+        public string? StorageAccount { get; set; }
+
+        /// <summary>The queue name (3 to 63 lowercase letters, digits and single dashes). Default <c>busy</c>.</summary>
+        /// <remarks>REF-046</remarks>
+        public string? QueueName { get; set; }
+    }
 }

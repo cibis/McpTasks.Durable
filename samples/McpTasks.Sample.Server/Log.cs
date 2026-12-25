@@ -47,4 +47,13 @@ internal static partial class Log
 
     [LoggerMessage(10, LogLevel.Information, "The database answered after {Elapsed:F1} s.")]
     public static partial void DatabaseWaitReady(this ILogger logger, double elapsed);
+
+    [LoggerMessage(11, LogLevel.Information, "The busy marker is on: queue {Queue} in storage account {Account}.")]
+    public static partial void BusyMarkerStarted(this ILogger logger, string account, string queue);
+
+    [LoggerMessage(12, LogLevel.Warning, "Sending the busy marker failed: error {ErrorType}.")]
+    public static partial void BusyMarkerSendFailed(this ILogger logger, string errorType);
+
+    [LoggerMessage(13, LogLevel.Debug, "Busy marker sent.")]
+    public static partial void BusyMarkerSent(this ILogger logger);
 }

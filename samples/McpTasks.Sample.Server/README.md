@@ -95,6 +95,8 @@ dotnet run
 | `Sample__TrustOwnerHeader` | `false` | See **Callers**. |
 | `Sample__ExposeMetrics` | `false` | Serves `/sample/metrics`. |
 | `Sample__DatabaseWaitSeconds` | `0` (off) | SQL Server only, 0 to 600. Before serving, waits up to this many seconds for the database to answer (retries 2 s, doubling, at most 15 s apart), for a serverless Azure SQL database that auto-paused. Not applied to `migrate` or `prestop`. If it expires, the server does not start. |
+| `Sample__BusyMarker__StorageAccount` | unset (off) | Optional scale-to-zero busy marker (REF-046 to REF-051). The Storage account name (3 to 24 lowercase letters and digits). While the instance has running or waiting tasks or queued tasks, it sends a message (time to live 90 s) every 30 s to the queue so that an Azure Container Apps queue scale rule does not scale it in. Signs in with the managed identity or developer sign-in (needs permission to send). Decided from in-process metrics; no database access. |
+| `Sample__BusyMarker__QueueName` | `busy` | The queue of the marker (3 to 63 lowercase letters, digits, single dashes). Created by infrastructure, not by the app. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (off) | Optional (REF-041). When set, exports the library's metrics and traces over OTLP (e.g. `http://localhost:4317`); the other standard `OTEL_EXPORTER_OTLP_*` variables apply. See `docs/guides/monitoring.md`. |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | unset (off) | Optional (REF-041). When set, exports the same metrics and traces to Azure Monitor / Application Insights. |
 | `Sample__DataProtectionApplicationName` | `mcp-tasks-sample` | Must be equal on all instances. |
