@@ -57,9 +57,13 @@ Assert-True ($full.DatabaseCount -le 5) 'standard full run has at most 5 databas
 $st2 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true) -Prices $prices
 Write-Host ("       full run with stage 2 (90 min): {0} USD, {1} databases" -f $st2.AzureUsd, $st2.DatabaseCount)
 Assert-True ($st2.DatabaseCount -le 6) 'full run with stage 2 has at most 6 databases'
-Assert-True ($st2.AzureUsd -gt 1.00 -and $st2.AzureUsd -lt 1.20) 'stage 2 at 90 minutes is reported above 1.00 USD (CLD-017: the guard needs a deliberate budget)'
+Assert-True ($st2.AzureUsd -gt 0.90 -and $st2.AzureUsd -le 1.00) "stage 2 at 90 minutes is estimated at 0.9811 USD, inside the default budget: no environment fee ($($st2.AzureUsd))"
+Assert-True ([double]$prices.containerApps.environmentPerHour -eq 0) 'the Container Apps environment fee is 0 (Consumption-only environment, no fee on the real bill)'
+Assert-True (-not (@($st2.Lines | Where-Object { $_.Item -match 'environment' }).Count)) 'the stage 2 estimate has no environment line'
+$hostHour = Get-EnvCost -ProfileName hosting -Databases 1 -Sku S1 -ExpiresHours 8 -Prices $prices
+Assert-True ([math]::Abs($hostHour.PerHourUsd - 0.1886) -lt 0.0005) "the hosting estimate per hour no longer includes an environment fee (0.1886, was 0.2886; $($hostHour.PerHourUsd))"
 $st2s1 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemSku 'S1') -Prices $prices
-Assert-True ($st2s1.AzureUsd -gt 1.00 -and $st2s1.AzureUsd -lt 1.10) "stage 2 with an S1 system database is reported above 1.00 USD ($($st2s1.AzureUsd))"
+Assert-True ($st2s1.AzureUsd -gt 0.80 -and $st2s1.AzureUsd -lt $st2.AzureUsd) "stage 2 with an S1 system database is cheaper than with S2 ($($st2s1.AzureUsd))"
 $st2s40 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemMinutes 40) -Prices $prices
 Assert-True ($st2s40.AzureUsd -le 1.00) "stage 2 of 40 minutes fits 1.00 USD ($($st2s40.AzureUsd))"
 $st2long = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemMinutes 150) -Prices $prices
@@ -78,7 +82,7 @@ Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 above the budget'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for the standard full run'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2
-Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 for stage 2 at the default 1.00 budget (estimate 1.18)'
+Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 at the default 1.00 budget (estimate 0.9811, no environment fee)'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2 -BudgetUsd 1.20
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 with a deliberately raised budget'
 
@@ -104,7 +108,7 @@ Assert-True ($wfText -notmatch '=\s*@\(\s*''-[A-Za-z]') 'no workflow builds an a
 Assert-True ($wfText -match '\$a\s*=\s*@\{\s*Tier\s*=' -and $wfText -match '\$a\.Groups\s*=\s*\[int\]' -and $wfText -match '\$a\.Stage2\s*=\s*\$true') 'the cost estimate step splats a hashtable'
 $splat = @{ Tier = 'full'; Groups = [int]'4'; Stage2 = $true }
 $splatOut = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splat -BudgetUsd 1.20 *>&1 | Out-String
-Assert-True ($splatOut -notmatch 'Cannot validate argument' -and $splatOut -match '1\.1') 'the hashtable shape binds Tier, Groups and Stage2 in Get-RunCostEstimate.ps1'
+Assert-True ($splatOut -notmatch 'Cannot validate argument' -and $splatOut -match '0\.98') 'the hashtable shape binds Tier, Groups and Stage2 in Get-RunCostEstimate.ps1'
 $splatF = @{ Tier = 'fast' }
 $splatFast = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splatF *>&1 | Out-String
 Assert-True ($splatFast -notmatch 'Cannot validate argument') 'the fast tier binds with a hashtable'
@@ -730,8 +734,8 @@ finally { if (Test-Path -LiteralPath $docRoot) { Remove-Item -LiteralPath $docRo
 $setupProblems = @(Get-SetupDocProblems $repo)
 $setupProblems | ForEach-Object { Write-Host "       $_" }
 Assert-True ($setupProblems.Count -eq 0) 'SETUP.md and the documents agree with the scripts, templates and the spec (the real repository)'
-Assert-True ($settext.Contains('0.0403') -and $settext.Contains('0.2886')) 'SETUP.md quotes the current hourly cost estimates of a developer environment'
-Assert-True ($settext.Contains('0.2956') -and $settext.Contains('2.5084') -and $settext.Contains('0.167') -and $settext -match 'az acr build' -and $settext -match 'InvalidDeploymentLocation' -and $settext -match 'az deployment sub delete --name mcptasks-dev-' -and $settext -match 'TasksOperationsNotAllowed' -and $settext -match 'Checklist of the build route') 'SETUP.md quotes the registry numbers, the build route, its two known errors and the checklist of the build route (CLD-056 to CLD-058)'
+Assert-True ($settext.Contains('0.0403') -and $settext.Contains('0.1886')) 'SETUP.md quotes the current hourly cost estimates of a developer environment'
+Assert-True ($settext.Contains('0.1956') -and $settext.Contains('1.7084') -and $settext.Contains('0.167') -and $settext -match 'az acr build' -and $settext -match 'InvalidDeploymentLocation' -and $settext -match 'az deployment sub delete --name mcptasks-dev-' -and $settext -match 'TasksOperationsNotAllowed' -and $settext -match 'Checklist of the build route') 'SETUP.md quotes the registry numbers, the build route, its two known errors and the checklist of the build route (CLD-056 to CLD-058)'
 Assert-True ((Read-Text '.github/workflows/pr.yml') -match 'Test-SetupDocs\.ps1' -and (Read-Text '.github/workflows/pr.yml') -match '(?s)script-self-tests:.*Test-SetupDocs\.ps1.*secret-scan:') 'pr.yml runs the drift guard in the job script-self-tests'
 
 Write-Host '== runtime board with the environment (CLD-060 to CLD-063)'
@@ -874,7 +878,7 @@ $tb = Get-TierCost -Definition (Get-TierDefinition -Tier broker) -Prices $prices
 $tbw = Get-TierCost -Definition (Get-TierDefinition -Tier broker -WithSample) -Prices $prices
 $tbs = Get-TierCost -Definition (Get-TierDefinition -Tier broker -SystemTests) -Prices $prices
 Write-Host ("       tier broker {0} USD, broker with the sample {1} USD, broker with system tests {2} USD" -f $tb.PeriodUsd, $tbw.PeriodUsd, $tbs.PeriodUsd)
-Assert-True ([math]::Abs($tb.PeriodUsd - 0.1143) -lt 0.0005 -and [math]::Abs($tbw.PeriodUsd - 0.6359) -lt 0.0005 -and [math]::Abs($tbs.PeriodUsd - 1.5092) -lt 0.0005) 'tier estimates: broker 0.1143, broker with the sample 0.6359 (two namespaces), broker with system tests 1.5092 USD (CLD-072)'
+Assert-True ([math]::Abs($tb.PeriodUsd - 0.1143) -lt 0.0005 -and [math]::Abs($tbw.PeriodUsd - 0.5359) -lt 0.0005 -and [math]::Abs($tbs.PeriodUsd - 1.2092) -lt 0.0005) 'tier estimates: broker 0.1143, broker with the sample 0.5359 (two namespaces), broker with system tests 1.2092 USD (CLD-072)'
 $dB = Get-TierDefinition -Tier broker; $dW = Get-TierDefinition -Tier broker -WithSample; $dS = Get-TierDefinition -Tier broker -SystemTests
 Assert-True ($dB.ServiceBus -and $dB.Profile -eq 'database' -and $dB.Sku -eq 'S2' -and $dB.Databases -eq 1 -and $dW.Profile -eq 'hosting' -and $dS.Profile -eq 'hosting' -and $dS.WithSample -and $dS.RunHours -eq 3) 'tiers: broker = one S2 database (like the fast tier) with Service Bus; -WithSample and -SystemTests = hosting on SQL Server with the broker'
 $n1 = New-TierEnvName -Tier broker; $n2 = New-TierEnvName -Tier broker
@@ -916,7 +920,7 @@ foreach ($o in $dryTb, $dryTbw) {
     Assert-True ($iTest -ge 0 -and $iDown -gt $iTest -and $o -match 'az group delete --name rg-mcptasks-dev-t-') 'the teardown runs after the tests and deletes the group'
     Assert-True ($o -notmatch 'Password=' -and $o -notmatch '[A-Za-z0-9]{32}') 'tier dry run output holds no password'
 }
-Assert-Throws { & $tierScript -Tier broker -Location westeurope -SystemTests -DryRun } 'above the budget' 'broker with system tests (1.5092 USD) is refused at the default budget of 1.00 USD'
+Assert-Throws { & $tierScript -Tier broker -Location westeurope -SystemTests -DryRun } 'above the budget' 'broker with system tests (1.2092 USD) is refused at the default budget of 1.00 USD'
 Assert-Throws { & $tierScript -Tier other -Location westeurope -DryRun } 'Invalid -Tier' 'an unknown tier is refused'
 $tierText = Read-Text 'eng/azure/Invoke-AzureTier.ps1'
 Assert-True ($tierText -match '(?s)finally \{.*?Restore-EnvVars \$saved.*?Stop-AzureEnv\.ps1" -Name \$Name -Yes' -and $tierText -match '\$started = \$true' -and $tierText -notmatch 'Write-Host[^\r\n]*\$env2\.(Tests|System)\[') 'Invoke-AzureTier: the teardown is in finally, the caller variables are restored, values are never printed (CLD-071)'
@@ -939,7 +943,7 @@ $bo = & $psExe -NoProfile -File (Join-Path $repo 'eng/test-azure-fast.ps1') -Tie
 $env:MCPTASKS_SERVICEBUS_NAMESPACE = $savedSb; $env:MCPTASKS_SQLSERVER_CONNECTION = $savedSq
 Assert-True ($qe -eq 2 -and $qo -match 'MCPTASKS_SQLSERVER_CONNECTION is not set' -and $be -eq 2 -and $bo -match 'MCPTASKS_SERVICEBUS_NAMESPACE is not set') 'test-azure-fast.ps1 exits 2 with a clear message when a tier variable is unset (CLD-070)'
 $setupText3 = Read-Text 'deploy/azure/SETUP.md'
-Assert-True ($setupText3 -match '(?m)^## 23\. Broker tier' -and $setupText3.Contains('0.1143') -and $setupText3.Contains('0.6359') -and $setupText3.Contains('1.5092') -and $setupText3 -match 'leader' -and $setupText3 -match 'Broker=Real' -and $setupText3 -match 'Invoke-AzureTier\.ps1' -and $setupText3 -match 'MCPTASKS_SERVICEBUS_NAMESPACE' -and $setupText3 -match '\| 11 \|.*\| 23 \|') 'SETUP.md section 23 quotes the tier costs and variables; the checklist names it (CLD-072)'
+Assert-True ($setupText3 -match '(?m)^## 23\. Broker tier' -and $setupText3.Contains('0.1143') -and $setupText3.Contains('0.5359') -and $setupText3.Contains('1.2092') -and $setupText3 -match 'leader' -and $setupText3 -match 'Broker=Real' -and $setupText3 -match 'Invoke-AzureTier\.ps1' -and $setupText3 -match 'MCPTASKS_SERVICEBUS_NAMESPACE' -and $setupText3 -match '\| 11 \|.*\| 23 \|') 'SETUP.md section 23 quotes the tier costs and variables; the checklist names it (CLD-072)'
 
 Write-Host '== parity run: the same stages with and without the broker (CLD-073 to CLD-075)'
 $sbb2 = Read-Text 'deploy/azure/modules/service-bus.bicep'
@@ -958,7 +962,7 @@ $pnS = New-ParityEnvName -Tier sqlserver; $pnB = New-ParityEnvName -Tier broker
 Assert-True ((Test-EnvName $pnS) -and $pnS -cmatch '^p-sql-[a-z0-9]{6}$' -and (Test-EnvName $pnB) -and $pnB -cmatch '^p-sb-[a-z0-9]{6}$' -and (New-ParityEnvName -Tier broker -Suffix abc123) -ceq 'p-sb-abc123') 'parity environment names: p-sql-/p-sb- + 6 random, valid environment names'
 $pcS = Get-ParityCost -Definition $pdS -Prices $prices; $pcB = Get-ParityCost -Definition $pdB -Prices $prices
 Write-Host ("       parity sqlserver {0} USD, parity broker {1} USD" -f $pcS.PeriodUsd, $pcB.PeriodUsd)
-Assert-True ([math]::Abs($pcS.PeriodUsd - 2.6382) -lt 0.0005 -and [math]::Abs($pcB.PeriodUsd - 2.7192) -lt 0.0005 -and $pcB.PeriodUsd -lt 3.00) 'parity estimates: sqlserver 2.6382, broker 2.7192 USD, both under the default budget 3.00 (CLD-075)'
+Assert-True ([math]::Abs($pcS.PeriodUsd - 2.3382) -lt 0.0005 -and [math]::Abs($pcB.PeriodUsd - 2.4192) -lt 0.0005 -and $pcB.PeriodUsd -lt 3.00) 'parity estimates: sqlserver 2.3382, broker 2.4192 USD, both under the default budget 3.00 (CLD-075)'
 $qp = Get-ParityQueuePairs -Groups @('g1', 'g2', 'g3', 'g4')
 $allNums = @($qp.Values | ForEach-Object { $_ -split ',' } | ForEach-Object { [int]$_ })
 Assert-True ($qp['fast'] -ceq '1,2,3,4' -and $qp['g1'] -ceq '5,6,7' -and $qp['g4'] -ceq '14,15,16' -and $allNums.Count -eq 16 -and @($allNums | Sort-Object -Unique).Count -eq 16 -and ($allNums | Measure-Object -Maximum).Maximum -eq 16) 'queue pair sets: disjoint, within 1..16, fast 1-4, 3 per group'
@@ -999,7 +1003,7 @@ Assert-Throws { & $parityScript -Tier other -Location westeurope -DryRun } 'Inva
 $parityText = Read-Text 'eng/azure/Invoke-AzureParity.ps1'
 Assert-True ($parityText -match '(?s)finally \{.*?Stop-Process.*?Restore-EnvVars \$saved.*?Stop-AzureEnv\.ps1" -Name \$Name -Yes.*?Format-ParitySummary' -and $parityText -match '\$started = \$true' -and $parityText -notmatch 'Write-Host[^\r\n]*\$(secrets|vars)\b' -and $parityText -match "TestResults/azure-parity/") 'Invoke-AzureParity: group processes stopped, variables restored, teardown and summary in finally; values never printed; logs under TestResults (CLD-074, CLD-075)'
 $setupText4 = Read-Text 'deploy/azure/SETUP.md'
-Assert-True ($setupText4 -match '(?m)^## 24\. Parity run' -and $setupText4.Contains('2.6382') -and $setupText4.Contains('2.7192') -and $setupText4 -match 'MCPTASKS_SERVICEBUS_QUEUE_PAIRS' -and $setupText4 -match 'Invoke-AzureParity\.ps1' -and $setupText4 -match '\| 12 \|.*\| 24 \|') 'SETUP.md section 24 quotes the parity costs and variables; the checklist names it (CLD-075)'
+Assert-True ($setupText4 -match '(?m)^## 24\. Parity run' -and $setupText4.Contains('2.3382') -and $setupText4.Contains('2.4192') -and $setupText4 -match 'MCPTASKS_SERVICEBUS_QUEUE_PAIRS' -and $setupText4 -match 'Invoke-AzureParity\.ps1' -and $setupText4 -match '\| 12 \|.*\| 24 \|') 'SETUP.md section 24 quotes the parity costs and variables; the checklist names it (CLD-075)'
 
 Write-Host '== monitoring module (CLD-077 to CLD-080)'
 $monB = Read-Text 'deploy/azure/modules/monitoring.bicep'

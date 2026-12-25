@@ -91,7 +91,7 @@ Do these first, in this order; they cost nothing.
    Re-read them for your region (Retail Prices API, `https://prices.azure.com/api/retail/prices`, filter by
    `armRegionName` and `serviceName`), edit `prices.json` (the Azure SQL DTU prices per day for S0 to S3, Container
    Apps vCPU, memory and environment, Key Vault operations, the container registry), and re-run
-   `Test-AzureScripts.ps1`. The hourly numbers quoted in this file (0.0403 and 0.2886 USD per hour of a developer
+   `Test-AzureScripts.ps1`. The hourly numbers quoted in this file (0.0403 and 0.1886 USD per hour of a developer
    environment) are re-derived with `Start-AzureEnv.ps1 -DryRun`.
 3. **Resource providers** (a one-time step per subscription; Contributor is enough):
    <!-- drift:providers:start -->
@@ -335,10 +335,10 @@ are thin: they call the single scripts (`Invoke-AzureUp`, `New-RunDatabase`, `In
 |---|---|---|
 | Purpose | Run the SQL Server test suites (conformance, provider tests) against Azure SQL | Everything of `database`, plus the sample server running in Azure |
 | Creates | Resource group `rg-mcptasks-dev-<name>`, an Azure SQL logical server `sql-mcptasks-dev-<name>` (TLS 1.2, a firewall rule for your public IPv4), the databases `db1` to `dbN` (DTU, default S1) | Also: the database `app` (for the sample server, never reset by tests), a Log Analytics workspace, a Container Apps environment, the sample server (2 replicas), the `migrate` job (run once), a Key Vault with one RSA key and a user-assigned managed identity that wraps the Data Protection key ring; **without `-Image` also a Basic Azure Container Registry** that holds the image built in Azure (section 20.11) |
-| Estimated cost per hour (1 database, S1) | **0.0403 USD** | **0.2886 USD** with `-Image` (two S1 databases 0.0806 + sample server 0.108 + Container Apps environment 0.100); **0.2956 USD** with the registry (adds 1/24 of its day) |
-| Estimated cost for the default expiry of 8 h | **0.3226 USD** | **2.3414 USD** with `-Image` (includes the migrate job and a generous 0.03 USD of Key Vault operations); **2.5084 USD** with the registry (adds one whole day of the registry, 0.167 USD) |
+| Estimated cost per hour (1 database, S1) | **0.0403 USD** | **0.1886 USD** with `-Image` (two S1 databases 0.0806 + sample server 0.108; the Consumption-only Container Apps environment has no fee of its own); **0.1956 USD** with the registry (adds 1/24 of its day) |
+| Estimated cost for the default expiry of 8 h | **0.3226 USD** | **1.5414 USD** with `-Image` (includes the migrate job and a generous 0.03 USD of Key Vault operations); **1.7084 USD** with the registry (adds one whole day of the registry, 0.167 USD) |
 | Each further database | S0 0.0202, S1 0.0403, S2 0.1008 USD per hour | the same |
-| Left running for 24 hours | about 0.97 USD | about 6.93 USD with `-Image`, about 7.09 USD with the registry |
+| Left running for 24 hours | about 0.97 USD | about 4.53 USD with `-Image`, about 4.69 USD with the registry |
 
 These are **list prices** from `deploy/azure/prices.json` (region US East, **re-read them for your region**:
 section 3), computed by `Get-RunCostEstimate.ps1`: databases per started hour, each separately; Container Apps per second
@@ -654,7 +654,7 @@ here on purpose) or you lack `Microsoft.KeyVault/locations/deletedVaults/purge/a
 ### 20.7 Safety and cost rules
 
 - The `expires` tag is a **reminder**. Nothing deletes your environment at that time; only the sweeper may, later (20.9).
-- **Never leave a `hosting` environment running overnight**: about 6.93 USD per day (about 7.09 USD with the registry of the build route, which bills 0.167 USD per day while it exists). A `database` environment costs about 0.97 USD per day per S1 database.
+- **Never leave a `hosting` environment running overnight**: about 4.53 USD per day (about 4.69 USD with the registry of the build route, which bills 0.167 USD per day while it exists). A `database` environment costs about 0.97 USD per day per S1 database.
 - Stop it when you finish; run `Show-AzureEnv.ps1` at the start of every day.
 - Have a **budget alert that sees your environments**: `foundation/budget.bicep` counts the tag `purpose=mcptasks-dev`
   (and `mcptasks-ci` by default), but only in the subscription where you deployed it. Deploy it there, or add a budget by
@@ -759,7 +759,7 @@ ring is wrapped by Key Vault. The checklist below shows which items are verified
 
 **Cost.** Basic registry list price 0.167 USD per day (about 5 USD a month, billed while it exists, region dependent
 **(verify for your region)**); the plan counts every started day of the expiry period (one day at the default 8 hours), the hourly
-figure 1/24 of a day: 0.2956 USD per hour and 2.5084 USD for 8 hours against 0.2886 and 2.3414 with `-Image` (section 20.1). The
+figure 1/24 of a day: 0.1956 USD per hour and 1.7084 USD for 8 hours against 0.1886 and 1.5414 with `-Image` (section 20.1). The
 build itself is billed per second of ACR Tasks time (list price about 0.0001 USD per second **(verify)**, a few cents for one build) and is not counted. Teardown: deleting the resource group deletes
 the registry and its image (`Stop-AzureEnv.ps1` needs no extra step and `Test-AzureClean.ps1` finds nothing of it).
 
@@ -933,8 +933,8 @@ read; `az ad signed-in-user show --query id --output tsv`), `-Image` (with `-Wit
 | Tier | Creates | Runs | Estimate of one run (list prices) | Time |
 |---|---|---|---|---|
 | `broker` | SQL server, one S2 database, Service Bus namespace | fast subset on Azure SQL, SQL Server `Broker=Real` tests, `McpTasks.Durable.AzureServiceBus.Tests`, authenticated sample `Broker=Real` tests | **0.1143 USD** (S2 hour 0.1008 + Service Bus hour 0.0135) | about 17 to 27 min **(verify)** |
-| `broker -WithSample` | `hosting` environment (S2 databases `db1` and `app`, image built in Azure), two Service Bus namespaces (the tests' and the server's own) | the same, and the sample server with the broker becomes ready | **0.6359 USD** for one hour (two S2 databases 0.2016, sample server 0.108, environment 0.10, registry day 0.167, Key Vault 0.03, two namespaces 0.027, migrate job) | about 25 to 45 min **(verify)** |
-| `broker -SystemTests` | the same as `-WithSample` | plus LT-L3 and CH-15 against the sample with the broker | **1.5092 USD** for three hours: above the default budget, so pass `-BudgetUsd 1.60` deliberately | about 2 to 3 h |
+| `broker -WithSample` | `hosting` environment (S2 databases `db1` and `app`, image built in Azure), two Service Bus namespaces (the tests' and the server's own) | the same, and the sample server with the broker becomes ready | **0.5359 USD** for one hour (two S2 databases 0.2016, sample server 0.108, registry day 0.167, Key Vault 0.03, two namespaces 0.027, migrate job) | about 25 to 45 min **(verify)** |
+| `broker -SystemTests` | the same as `-WithSample` | plus LT-L3 and CH-15 against the sample with the broker | **1.2092 USD** for three hours: above the default budget, so pass `-BudgetUsd 1.60` deliberately | about 2 to 3 h |
 
 ### 23.3 The variables the tests read
 
@@ -1082,8 +1082,8 @@ the test summaries of the log; inspector: passed and failed checks) and the log 
 
 | Setup | Creates | Estimate of one run (list prices, three started hours) |
 |---|---|---|
-| `sqlserver` | SQL server, six S2 databases, Container Apps environment, sample server (2 replicas), migrate job, Key Vault, registry | **2.6382 USD** (six S2 databases 1.815, sample server 0.324, environment 0.30, registry day 0.167, Key Vault 0.03, migrate job 0.0022) |
-| `broker` | the same and two Service Bus namespaces (the tests' and the sample server's own) | **2.7192 USD** (the same plus two namespaces for three hours, 0.081) |
+| `sqlserver` | SQL server, six S2 databases, Container Apps environment, sample server (2 replicas), migrate job, Key Vault, registry | **2.3382 USD** (six S2 databases 1.815, sample server 0.324, registry day 0.167, Key Vault 0.03, migrate job 0.0022) |
+| `broker` | the same and two Service Bus namespaces (the tests' and the sample server's own) | **2.4192 USD** (the same plus two namespaces for three hours, 0.081) |
 
 The expected time is about 1.5 to 2.5 hours **(verify)**: Start with the image build about 15 to 25 min, stage 1 about
 15 to 25 min, stage 2 about 15 to 30 min, stage 3 about 10 to 20 min with the restart scenario, the teardown about 10 to
@@ -1176,7 +1176,7 @@ List prices (`deploy/azure/prices.json`, entry `monitoring`, US East, **verify**
 | Application Insights component, action group e-mail | no charge of its own; first 1 000 e-mails a month free | 0 |
 
 The monitoring cost is usage-priced and is **not** part of the cost estimate of Start or the parity runner (their numbers,
-for example 2.6382 and 2.7192 USD, are unchanged: the parity budget of 3.00 USD still holds with about 0.08 USD more).
+for example 2.3382 and 2.4192 USD, are unchanged: the parity budget of 3.00 USD still holds with about 0.08 USD more).
 Most of it is the alert rules, so an environment kept for a month costs about 13.50 USD more with monitoring on: drop it as
 usual, or deploy it with `alertRulesEnabled` false (rules disabled are not billed as evaluations **(verify)**).
 
@@ -1264,12 +1264,12 @@ gitignored). No password is written there.
 
 ### 26.4 What it costs (estimate, list prices of `prices.json`)
 
-The environment costs about **0.55 USD per hour** while it runs (two S2 databases, the app on 4 replicas, the Container
-Apps environment, two Service Bus namespaces) plus about **0.19 USD once** (registry day, Key Vault operations, the
-migrate job); the bill counts started hours. Per cell, as its share of the hourly rate: **0.03 USD** for a 180 s cell,
-**0.05 USD** with the 2 minutes of switching and settling. The default run of eight cells takes about 80 minutes, so two
-started hours: **about 1.29 USD**; the time cap of 120 minutes costs the same, and the default spend cap of 3.00 USD leaves
-room for a longer run (3 hours: 1.83 USD). The estimate does not count the build in Azure (about 0.03 USD) or the Service
+The environment costs about **0.45 USD per hour** while it runs (two S2 databases, the app on 4 replicas, two Service
+Bus namespaces; the Consumption-only Container Apps environment has no fee of its own) plus about **0.19 USD once** (registry day, Key Vault operations, the
+migrate job); the bill counts started hours. Per cell, as its share of the hourly rate: **0.02 USD** for a 180 s cell,
+**0.04 USD** with the 2 minutes of switching and settling. The default run of eight cells takes about 80 minutes, so two
+started hours: **about 1.09 USD**; the time cap of 120 minutes costs the same, and the default spend cap of 3.00 USD leaves
+room for a longer run (3 hours: 1.53 USD). The estimate does not count the build in Azure (about 0.03 USD) or the Service
 Bus operations beyond the included 13 million. The real bill arrives hours later.
 
 ### 26.5 If something is left

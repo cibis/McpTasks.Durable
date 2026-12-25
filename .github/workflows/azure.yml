@@ -297,7 +297,7 @@ jobs:
           TIER: ${{ needs.plan.outputs.tier }}
           GROUPS_COUNT: ${{ needs.plan.outputs.groups }}
           STAGE2: ${{ needs.plan.outputs.stage2 }}
-          # 1.00 unless the repository deliberately raises it; the stage 2 estimate is 1.18 (CLD-017)
+          # 1.00 unless the repository deliberately raises it; the stage 2 estimate is 0.98 (CLD-017)
           BUDGET: ${{ vars.AZURE_BUDGET_USD || '1.00' }}
         run: |
           # a hashtable: splatting an array binds its items positionally, so '-Tier' would become a value
