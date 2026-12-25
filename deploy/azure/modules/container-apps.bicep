@@ -221,7 +221,9 @@ var registries = empty(registryServer) ? [] : [
   }
 ]
 
-resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
+// API 2025-01-01: the scale rule `identity` (queue rule of the scale-to-zero profile) needs it; 2024-03-01 rejects it
+// (ContainerAppInvalidSchema; checked with Azure's own validation). The environment and the job stay on 2024-03-01.
+resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApp) {
   name: appName
   location: location
   tags: tags
