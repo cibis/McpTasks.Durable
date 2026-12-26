@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Repository only (no package changes)
+- Sample server and Azure scripts: an opt-in scale-to-zero profile for the on-demand developer environment
+  (`Start-AzureEnv.ps1 -Profile scale-to-zero`): the app scales to zero replicas while no task runs, waits or is
+  queued, and Azure SQL serverless pauses after 15 minutes idle (REF-043 to REF-051, CLD-084 to CLD-092). Cost
+  estimates no longer include an environment fee for Consumption environments.
+
 ## [1.0.0] - 2026-12-21
 
 ### Added

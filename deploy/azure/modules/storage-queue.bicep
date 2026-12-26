@@ -12,8 +12,8 @@
 //    marker and CLEARS the queue when idle (the scaler reads only the approximate message count, so expired messages would
 //    keep it above zero, REF-046, REF-050), and the scale rule reads the count. Measured in Azure: the scaler's reads work
 //    with Reader and sends work with Message Sender; the data action that Clear Messages needs is not documented on the REST
-//    page, and the account holds only the marker queue, so one broad role is used (clear with Contributor: verify in the
-//    next Azure run, CLD-089).
+//    page, and the account holds only the marker queue, so one broad role is used (clearing with Contributor is verified
+//    in Azure: the replica scaled in, CLD-089).
 //    Writing the assignments needs Owner, User Access Administrator or Role Based Access Control Administrator.
 //  - Cost: a few cents a month for the messages and the operations (not counted in the estimate, CLD-092).
 

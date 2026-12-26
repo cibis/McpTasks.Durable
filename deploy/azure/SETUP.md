@@ -37,6 +37,8 @@ Start from nothing and tick the boxes top to bottom. "Who" says which rights the
 | [ ] | 13 | **Optional: monitoring and alerts for a `hosting` environment** (`-WithMonitoring -AlertEmails <your address>`; on by itself in the parity run). You need: step 4 plus the provider `Microsoft.Insights` | Metrics and traces in Application Insights, nine alert rules | 5 min | Contributor | 25 |
 | [ ] | 14 | **Optional: the load measurement of polling mode and broker mode** (`Invoke-AzureLoadMeasure.ps1`, unattended, created and dropped in one command). You need: the rights of step 11 and Python 3 | Latency, database load, CPU and memory and Service Bus use of both modes at idle and under load, with the cost of the run | about 1.5 h | Contributor and the right to create role assignments | 26 |
 
+| [ ] | 15 | **Optional: the scale-to-zero profile** (`Start-AzureEnv.ps1 -Profile scale-to-zero`): the sample server at zero replicas and a database that pauses while nothing happens. You need: the rights of step 11 and the provider `Microsoft.Storage` | An environment that costs almost nothing while idle, and the pattern to copy into your own server | 10 to 20 min to create | Contributor and the right to create role assignments | 27 |
+
 Troubleshooting is section 16 (general) and section 20.8 (the on-demand environment).
 
 ## 1. What the files already do, and what needs a person
@@ -1286,3 +1288,92 @@ the absence of credentials in its output (`Test-AzureScripts.ps1`). The runner h
 without errors; before each cell it waits on the database until the instances of the latest revision equal the replica
 count, because replicas of the old revision keep running for the termination grace period and would otherwise be counted.
 A single client PC cannot sustain very high task rates. The cost numbers above are list-price estimates, not a bill.
+
+## 27. Scale to zero (optional, SQL Server only)
+
+`Start-AzureEnv.ps1 -Name <name> -Profile scale-to-zero` (CLD-084 to CLD-092) creates the `hosting` environment in a form
+that costs almost nothing while nobody uses it: the sample server runs with ZERO replicas when idle, and the Azure SQL
+database pauses. It is still the on-demand developer environment of section 20 (tags, expiry reminder, the sweeper,
+`Stop-AzureEnv.ps1`), not a production template. It works with SQL Server only (PostgreSQL never runs in Azure).
+
+### 27.1 What scales to zero and what does not
+
+| Part | While idle |
+|---|---|
+| The sample server (Container Apps) | 0 replicas. A client call wakes it. At most **1 replica** ever runs |
+| The task database | A serverless Azure SQL database (`GP_S_Gen5_1`, minimum 0.5 vCore, auto-pause after 15 minutes). Paused = storage only; the next connection resumes it |
+| The SQL server, the Key Vault, the managed identity, the Container Apps environment | Exist and are not billed by use (the SQL server itself and the environment cost nothing by themselves) |
+| The busy-marker Storage account | Exists (a few cents a month, not counted in the estimate) |
+| The container registry (no `-Image`) | Exists and is billed per day (see 27.3) |
+
+Nothing polls the database for scaling. The usual queue-depth rule (`-EnableQueueScaling`, the KEDA `mssql` rule) queries
+the database about every 30 seconds and would keep it awake, so the profile never creates it and the script refuses the
+switch. The profile also refuses `-WithBoard` (the board reads the database and would keep it awake), `-WithMonitoring`
+and `-WithServiceBus` (fixed monthly or hourly costs), and `-Databases` (there is only the database `app`).
+
+### 27.2 How it works
+
+- **Wake up.** An explicit HTTP scale rule (10 concurrent requests) wakes the app on a client call.
+- **Stay up while work runs.** The sample server sends one message every 30 seconds (lifetime 90 seconds) to the queue
+  `busy` of the Storage account while it has running tasks, **waiting tasks (waiting for input count as busy)** or queued
+  tasks. A queue scale rule (`queueLength` 5, the managed identity signs in, no key) keeps one replica while messages
+  exist. The scaler reads only the approximate message count, and Azure Storage removes expired messages lazily, so the
+  count could stay above zero for a very long time: the sample therefore clears the queue whenever it is idle (REF-050).
+  Clearing is per queue, which is why the profile runs **at most one replica**: with more, an idle replica could clear a busy
+  replica's message (and Azure cannot choose which replica a scale-in removes, so it could stop a busy one). The identity has
+  the role **Storage Queue Data Contributor** (it sends and clears) at the account; shared key access is off.
+- **A paused database.** The server waits up to 120 seconds for the database to answer before it serves
+  (`Sample__DatabaseWaitSeconds`, REF-043 to REF-045), and the startup probe allows 300 seconds. The first call after a
+  pause can therefore be slow.
+- **Tasks that need input.** A task waiting for input keeps the replica (and so the database) up while it waits, exactly
+  like a running task. Input that arrives after the app has scaled in wakes it with a call like any other.
+
+### 27.3 What it costs (estimates, list prices of `prices.json`; a bill differs)
+
+The plan that `Start-AzureEnv.ps1` prints shows both figures before anything is created.
+
+- **Active:** about 0.31 USD per hour (the serverless database counted active the whole time at 0.5 vCore, plus one
+  replica of 0.5 vCPU and 1 GiB). This is the upper bound: a paused database and a stopped replica cost nothing for compute.
+- **Idle, per month:** about 0.23 USD for the 2 GB of database storage, plus about 5 USD for the Basic container registry
+  (30 days at 0.167 USD) when the image is built in Azure. With **`-Image <external image>`** no registry exists, so the
+  idle figure is the 0.23 USD alone; the registry is the main idle cost of the default route.
+- Drop the environment with `Stop-AzureEnv.ps1` when you are done: the idle figures are still a monthly cost.
+
+### 27.4 What was measured (one environment, current state)
+
+These are measurements of one run, not guarantees: region Canada East, serverless `GP_S_Gen5_1` with auto-pause 15
+minutes, Consumption environment, one replica at most.
+
+- A task of 420 seconds sent with no other call: the replica stayed up the whole time (past the 5 minute scale-in delay)
+  and the task completed.
+- The replica went to zero about 6 minutes after the task ended (the platform cool-down of 300 seconds plus the 30 second
+  poll of the scaler).
+- The database showed *Paused* about 20 minutes after the replica reached zero (15 minutes of auto-pause plus status lag).
+- First call from idle (app at zero, database paused): the reply took 27.4 seconds (HTTP 200) and the task finished 28.7
+  seconds after the call. The database part depends on the resume: Azure documents up to about 1 to 2 minutes for a paused
+  serverless database, so plan for that.
+- The role check: the scaler's read worked with the Reader role and sending with the Sender role; clearing with
+  Contributor worked (the replica scaled in).
+
+### 27.5 Copy it into your own server
+
+The marker and the wait are plain code of the sample server (`samples/McpTasks.Sample.Server/`), written to be copied:
+
+- **Busy marker:** `BusyMarker.cs` (the rule: running, waiting or queued tasks > 0) and `BusyMarkerService.cs` (a hosted
+  service: after 5 seconds, then every 30 seconds, send one message with a lifetime of 90 seconds when busy, clear the queue
+  when idle), REF-046 to REF-051. It uses only in-process metrics (no database access) and the settings
+  `Sample__BusyMarker__StorageAccount` and `Sample__BusyMarker__QueueName`. The queue and the roles are created by the
+  infrastructure (`deploy/azure/modules/storage-queue.bicep`), never by the app.
+- **Database wait:** `DatabaseWait.cs`, REF-043 to REF-045: before the server starts listening, retry a trivial query
+  (2 seconds, doubling, at most 15 seconds apart) for up to `Sample__DatabaseWaitSeconds`; do not run it for `migrate` or
+  `prestop`.
+- **Infrastructure to copy:** the scale rules and the 300 second startup probe in `deploy/azure/modules/container-apps.bicep`
+  (the app resource needs API version 2025-01-01, because the scale rule `identity` is rejected by 2024-03-01), the serverless
+  parameters in `deploy/azure/modules/sql-databases.bicep` and the account in `deploy/azure/modules/storage-queue.bicep`.
+
+### 27.6 What is verified
+
+Verified locally: the templates and their text (rules, never the `mssql` rule, replicas, settings, probe, account flags,
+role, serverless properties), the refusals, the plan and the estimate figures (`Test-AzureScripts.ps1`). Verified on Azure
+with the figures of 27.4: scale-in after work, wake-up from idle with a paused database, the queue rule with the
+identity, and clearing with the Contributor role.

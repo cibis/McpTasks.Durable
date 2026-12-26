@@ -101,3 +101,20 @@ The same on both databases:
 - Server wiring (health checks, preStop and shutdown, allowed origins), retrying a tool call and
   refusals in the server log: [server-wiring.md](server-wiring.md)
 - Tools that ask for input, and answering input requests: [input-requests.md](input-requests.md)
+
+## Scale to zero with Azure SQL serverless
+
+The sample server can run on Azure Container Apps with zero replicas while idle, and the database
+can pause as well. What must be true:
+
+- The database is Azure SQL serverless with auto-pause.
+- The app sets `Sample:BusyMarker:StorageAccount` (the optional busy marker, REF-046 to REF-051): it
+  keeps a short-lived message in a Storage queue while tasks run, wait for input or are queued, and a
+  queue scale rule keeps the replica up while that message exists. The decision uses the library's
+  metrics in process and never touches the database.
+- No scale rule polls the database: a rule that queries it keeps it awake.
+- The app sets `Sample:DatabaseWaitSeconds` (REF-043 to REF-045), so the first start after a pause
+  waits for the database to resume instead of failing.
+
+Setup steps: `deploy/azure/SETUP.md`, section 27. In one measured run the first call from idle took
+27.4 s; that is a measurement, not a promise.

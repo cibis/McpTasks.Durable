@@ -64,6 +64,9 @@ What the tool receives:
 
 The sample server has this tool as `ask` (`samples/McpTasks.Sample.Server`).
 
+A task waiting for an answer counts as busy in the sample's optional busy marker (REF-048), so a
+deployment that scales to zero stays up while the task waits.
+
 ## Answering input requests
 
 For client authors (PRO-034). While a task waits for input, its status is `input_required` and

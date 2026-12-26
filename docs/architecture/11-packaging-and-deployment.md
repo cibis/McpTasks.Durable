@@ -80,8 +80,10 @@ Each such scale-in counts toward R in the DD-1 budget.
 
 **Must keep on every platform:** a liveness probe without the database; a grace or stop timeout of
 at least the drain window; one shared key for request protection when it is used (with the Data Protection
-protector, one shared key ring: any instance may decrypt a queued request; DD-12); CPU that stays allocated outside requests (no scale to zero), because tools run after the
-HTTP response.
+protector, one shared key ring: any instance may decrypt a queued request; DD-12); CPU that stays allocated outside requests, because tools run after the
+HTTP response. Scaling to zero is allowed only while nothing runs, waits or is queued: the sample server's
+opt-in scale-to-zero profile reports that with a busy marker (REF-046 to REF-051; `deploy/azure/SETUP.md`
+section 27).
 
 ## 11.4 Startup guardrails
 

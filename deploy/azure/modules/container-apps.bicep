@@ -14,7 +14,7 @@ param image string
 @minLength(1)
 param allowedIpRanges array
 
-@description('Never 0, never below 2: every replica claims work and tools run after the HTTP reply.')
+@description('Never 0, never below 2 (every replica claims work and tools run after the HTTP reply), except with scaleToZero, which sets 0 itself (CLD-085).')
 @minValue(2)
 param minReplicas int = 2
 

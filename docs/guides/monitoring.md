@@ -123,3 +123,11 @@ When the Azure Service Bus broker is registered (`docs/guides/signal-broker.md`)
 - Use `queue.depth` and `queue.oldest_age` as the autoscaling input, not the Service Bus queue length:
   the wake-up limit keeps that short.
 - `queue.wait` is the figure to trust for the effect of a broker outage on how long callers wait.
+
+## The busy marker of the sample server
+
+When the sample's optional busy marker is on (`Sample:BusyMarker:StorageAccount`, REF-046 to REF-051)
+its log lines are the only thing to watch: events 11 (started, Information), 12 (a send failed,
+Warning) and 14 (a clear failed, Warning); events 13 and 15 (a successful send or clear, once per
+cycle) are Debug. A failure is logged with the exception type only and the loop goes on; repeated
+warnings mean the replica may be scaled in while busy or kept up while idle. No metric is added.
