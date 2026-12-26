@@ -37,4 +37,29 @@ internal static partial class Log
 
     [LoggerMessage(7, LogLevel.Error, "Preparing the Data Protection key ring failed.")]
     public static partial void KeyRingFailed(this ILogger logger, Exception exception);
+
+    [LoggerMessage(8, LogLevel.Information, "Waiting for the database for up to {Seconds} s (Sample:DatabaseWaitSeconds).")]
+    public static partial void DatabaseWaitStarted(this ILogger logger, int seconds);
+
+    [LoggerMessage(9, LogLevel.Warning,
+        "The database did not answer: attempt {Attempt}, {Elapsed:F1} s elapsed, error {ErrorType}.")]
+    public static partial void DatabaseWaitAttemptFailed(this ILogger logger, int attempt, double elapsed, string errorType);
+
+    [LoggerMessage(10, LogLevel.Information, "The database answered after {Elapsed:F1} s.")]
+    public static partial void DatabaseWaitReady(this ILogger logger, double elapsed);
+
+    [LoggerMessage(11, LogLevel.Information, "The busy marker is on: queue {Queue} in storage account {Account}.")]
+    public static partial void BusyMarkerStarted(this ILogger logger, string account, string queue);
+
+    [LoggerMessage(12, LogLevel.Warning, "Sending the busy marker failed: error {ErrorType}.")]
+    public static partial void BusyMarkerSendFailed(this ILogger logger, string errorType);
+
+    [LoggerMessage(13, LogLevel.Debug, "Busy marker sent.")]
+    public static partial void BusyMarkerSent(this ILogger logger);
+
+    [LoggerMessage(14, LogLevel.Warning, "Clearing the busy marker queue failed: error {ErrorType}.")]
+    public static partial void BusyMarkerClearFailed(this ILogger logger, string errorType);
+
+    [LoggerMessage(15, LogLevel.Debug, "Busy marker queue cleared.")]
+    public static partial void BusyMarkerCleared(this ILogger logger);
 }

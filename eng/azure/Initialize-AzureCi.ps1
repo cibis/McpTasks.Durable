@@ -50,9 +50,9 @@ if (-not $dry) { New-Item -ItemType Directory -Path $tmp | Out-Null }
 try {
     Invoke-Az -DryRun:$dry -Arguments @('account', 'set', '--subscription', $SubscriptionId) | Out-Null
 
-    # The last two: only the developer environments and the broker tier use them (CLD-056, CLD-067);
+    # The last ones: only the developer environments, the broker tier and the scale-to-zero profile use them (CLD-056, CLD-067, CLD-087);
     # registering a provider is free and grants nothing.
-    foreach ($ns in 'Microsoft.App', 'Microsoft.Sql', 'Microsoft.OperationalInsights', 'Microsoft.Consumption', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity', 'Microsoft.ContainerRegistry', 'Microsoft.ServiceBus', 'Microsoft.Insights') {
+    foreach ($ns in 'Microsoft.App', 'Microsoft.Sql', 'Microsoft.OperationalInsights', 'Microsoft.Consumption', 'Microsoft.KeyVault', 'Microsoft.ManagedIdentity', 'Microsoft.ContainerRegistry', 'Microsoft.ServiceBus', 'Microsoft.Insights', 'Microsoft.Storage') {
         Invoke-Az -DryRun:$dry -Arguments @('provider', 'register', '--namespace', $ns) | Out-Null
     }
 

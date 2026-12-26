@@ -66,6 +66,15 @@ function Get-RunCostEstimate {
     $lines = @()
     $total = 0.0
     foreach ($db in @($Usage.databases | Where-Object { $_ })) {
+        # Serverless database (scale-to-zero profile, CLD-092): minimum vCores x the vCore-hour price per ACTIVE hour; the
+        # caller counts it active for the whole period (a safe over-estimate), a paused database costs storage only.
+        if ($db.PSObject.Properties['serverless'] -and $db.serverless) {
+            if (-not $Prices.PSObject.Properties['sqlServerless']) { throw 'No serverless database price in prices.json.' }
+            $cost = [double]$db.hours * [double]$Prices.sqlServerless.minVcores * [double]$Prices.sqlServerless.vcoreHourGen5
+            $total += $cost
+            $lines += [pscustomobject]@{ Item = "database $($db.name) serverless $($Prices.sqlServerless.minVcores) vCore x $([math]::Round([double]$db.hours, 3)) active h"; Usd = [math]::Round($cost, 4) }
+            continue
+        }
         $perDay = $Prices.sqlDtuPerDay.($db.sku)
         if ($null -eq $perDay) { throw "No price for sku '$($db.sku)'." }
         $billedHours = [math]::Ceiling([double]$db.hours)   # per started hour, per database
@@ -83,7 +92,8 @@ function Get-RunCostEstimate {
     if ([double]$Usage.environmentHours -gt 0) {
         $cost = [math]::Ceiling([double]$Usage.environmentHours) * $Prices.containerApps.environmentPerHour
         $total += $cost
-        $lines += [pscustomobject]@{ Item = 'container apps environment'; Usd = [math]::Round($cost, 4) }
+        # A Consumption-only environment has no environment fee (price 0): no zero line then.
+        if ($cost -gt 0) { $lines += [pscustomobject]@{ Item = 'container apps environment'; Usd = [math]::Round($cost, 4) } }
     }
     # Key Vault (stage 2 only): operations are the only charge on Standard with software keys (CLD-017).
     $kvOps = 0

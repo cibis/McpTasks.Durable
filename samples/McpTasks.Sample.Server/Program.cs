@@ -32,6 +32,19 @@ if (!sqlServer && !string.Equals(provider, "postgresql", StringComparison.Ordina
         $"Tasks:Provider '{provider}' is not supported by this sample. Use 'postgresql' or 'sqlserver'.");
 }
 
+// REF-043: the optional database wait is checked at startup.
+if (sample.DatabaseWaitSeconds is < 0 or > 600)
+{
+    throw new InvalidOperationException(
+        $"Sample:DatabaseWaitSeconds is {sample.DatabaseWaitSeconds}; it must be between 0 and 600.");
+}
+
+if (sample.DatabaseWaitSeconds > 0 && !sqlServer)
+{
+    throw new InvalidOperationException(
+        "Sample:DatabaseWaitSeconds is for SQL Server only (Tasks:Provider=sqlserver). Set it to 0 for PostgreSQL.");
+}
+
 // REF-040: the optional Service Bus broker replaces the polling between instances. It signs in
 // with the managed identity or the developer's own sign-in.
 var serviceBusNamespace = builder.Configuration["ServiceBus:Namespace"];
@@ -55,6 +68,32 @@ if (!string.IsNullOrWhiteSpace(serviceBusNamespace))
                 o.SignalQueueName = signalQueue.Trim();
             }
         });
+}
+
+// REF-046, REF-049: the optional busy marker. Hosted services start only in app.RunAsync, which
+// migrate and prestop never reach, so the marker runs only when the server serves.
+if (!string.IsNullOrWhiteSpace(sample.BusyMarker.StorageAccount))
+{
+    var markerAccount = sample.BusyMarker.StorageAccount.Trim();
+    var markerQueue = string.IsNullOrWhiteSpace(sample.BusyMarker.QueueName) ? "busy" : sample.BusyMarker.QueueName.Trim();
+    if (!System.Text.RegularExpressions.Regex.IsMatch(markerAccount, "^[a-z0-9]{3,24}$"))
+    {
+        throw new InvalidOperationException(
+            $"Sample:BusyMarker:StorageAccount '{markerAccount}' is not a storage account name: use 3 to 24 lowercase letters and digits.");
+    }
+
+    if (markerQueue.Length is < 3 or > 63
+        || !System.Text.RegularExpressions.Regex.IsMatch(markerQueue, "^[a-z0-9]+(-[a-z0-9]+)*$"))
+    {
+        throw new InvalidOperationException(
+            $"Sample:BusyMarker:QueueName '{markerQueue}' is not a queue name: use 3 to 63 lowercase letters, digits and single dashes.");
+    }
+
+    var markerClient = new Azure.Storage.Queues.QueueClient(
+        new Uri($"https://{markerAccount}.queue.core.windows.net/{markerQueue}"),
+        AzureIdentity.Credential(builder.Configuration));
+    builder.Services.AddSingleton(markerClient);
+    builder.Services.AddHostedService<BusyMarkerService>();
 }
 
 builder.Services
@@ -179,6 +218,22 @@ if (await app.RunDurableTasksCommandAsync(args) is { } exitCode)
     }
 
     return exitCode;
+}
+
+// REF-043: optional wait for a resuming SQL Server database, only when about to serve.
+if (sample.DatabaseWaitSeconds > 0)
+{
+    var waitConnectionString = RequiredConnectionString(app.Configuration);
+    await DatabaseWait.RunAsync(
+        async ct =>
+        {
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection(waitConnectionString);
+            await connection.OpenAsync(ct);
+        },
+        TimeSpan.FromSeconds(sample.DatabaseWaitSeconds),
+        TimeProvider.System,
+        app.Logger,
+        app.Lifetime.ApplicationStopping);
 }
 
 if (!keysProtected && !app.Environment.IsDevelopment())

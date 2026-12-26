@@ -14,12 +14,22 @@ param image string
 @minLength(1)
 param allowedIpRanges array
 
-@description('Never 0, never below 2: every replica claims work and tools run after the HTTP reply.')
+@description('Never 0, never below 2 (every replica claims work and tools run after the HTTP reply), except with scaleToZero, which sets 0 itself (CLD-085).')
 @minValue(2)
 param minReplicas int = 2
 
-@minValue(2)
+@description('Upper bound of replicas. 4 by default. The scale-to-zero profile passes 1: Azure cannot choose which replica a scale-in removes, so with more than one replica it could stop one that still runs a task (CLD-085). Without scaleToZero keep it at or above minReplicas.')
+@minValue(1)
 param maxReplicas int = 4
+
+@description('Opt-in (CLD-084, default false): scale to zero replicas. minReplicas is then 0 whatever its value; the scale rules are an explicit HTTP rule (a client call wakes the app) and an Azure Storage queue rule on the busy marker (busyStorageAccountName, busyQueueName); the mssql queued-tasks rule is NEVER created (it queries the database every 30 s and would stop a serverless database from pausing), so enableQueueScaling is ignored. The serving container also gets the busy-marker and database-wait settings, and a startup probe of 300 s. Pass maxReplicas 1.')
+param scaleToZero bool = false
+
+@description('Storage account of the busy marker (modules/storage-queue.bicep). Required with scaleToZero.')
+param busyStorageAccountName string = ''
+
+@description('Queue of the busy marker (created by modules/storage-queue.bicep).')
+param busyQueueName string = 'busy'
 
 @description('Stop timeout. Must exceed the drain window; the sample uses it as host shutdown timeout.')
 @minValue(60)
@@ -108,7 +118,7 @@ var brokerEnv = empty(serviceBusNamespace) ? [] : [
     value: serviceBusNamespace
   }
 ]
-var azureIdentityEnv = !empty(serviceBusNamespace) ? [
+var azureIdentityEnv = (!empty(serviceBusNamespace) || scaleToZero) ? [
   {
     name: 'Sample__ManagedIdentityClientId'
     value: identityClientId
@@ -138,6 +148,65 @@ var monitoringEnv = empty(appInsightsConnectionString) ? [] : [
   }
 ]
 
+// Scale to zero (CLD-086): the serving container only, not `migrate`. The marker queue is read by the scale rule and written
+// by the app (REF-046 to REF-051); the app waits up to 120 s for a paused serverless database before it serves (REF-043).
+var scaleToZeroEnv = scaleToZero ? [
+  {
+    name: 'Sample__BusyMarker__StorageAccount'
+    value: busyStorageAccountName
+  }
+  {
+    name: 'Sample__BusyMarker__QueueName'
+    value: busyQueueName
+  }
+  {
+    name: 'Sample__DatabaseWaitSeconds'
+    value: '120'
+  }
+] : []
+
+// Scale rules. The mssql rule of enableQueueScaling exists only without scaleToZero. With scaleToZero a custom rule exists,
+// so the implied default HTTP rule is gone: the HTTP rule is explicit (a client call wakes the app). The queue rule is
+// the type azureQueue with the identity of the app (no key, no connection string): queueLength 5, one marker message per
+// 30 s with a lifetime of 90 s, so one to three live messages mean one replica.
+var mssqlRules = (enableQueueScaling && !scaleToZero) ? [
+  {
+    name: 'queued-tasks'
+    custom: {
+      type: 'mssql'
+      metadata: {
+        query: queueQuery
+        targetValue: string(queueTargetPerReplica)
+      }
+      auth: [
+        {
+          secretRef: 'scaler-connection'
+          triggerParameter: 'connectionString'
+        }
+      ]
+    }
+  }
+] : []
+var scaleToZeroRules = scaleToZero ? [
+  {
+    name: 'http'
+    http: {
+      metadata: {
+        concurrentRequests: '10'
+      }
+    }
+  }
+  {
+    name: 'busy-marker'
+    azureQueue: {
+      accountName: busyStorageAccountName
+      queueName: busyQueueName
+      queueLength: 5
+      identity: identityResourceId
+    }
+  }
+] : []
+
 var identity = {
   type: 'UserAssigned'
   userAssignedIdentities: {
@@ -152,7 +221,9 @@ var registries = empty(registryServer) ? [] : [
   }
 ]
 
-resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
+// API 2025-01-01: the scale rule `identity` (queue rule of the scale-to-zero profile) needs it; 2024-03-01 rejects it
+// (ContainerAppInvalidSchema; checked with Azure's own validation). The environment and the job stay on 2024-03-01.
+resource app 'Microsoft.App/containerApps@2025-01-01' = if (deployApp) {
   name: appName
   location: location
   tags: tags
@@ -167,7 +238,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           name: 'tasks-connection'
           value: appConnectionString
         }
-      ], enableQueueScaling ? [
+      ], (enableQueueScaling && !scaleToZero) ? [
         {
           name: 'scaler-connection'
           value: scalerConnectionString
@@ -218,7 +289,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
               name: 'Sample__ExposeMetrics'
               value: 'true'
             }
-          ], monitoringEnv)
+          ], monitoringEnv, scaleToZeroEnv)
           probes: [
             {
               type: 'Liveness'
@@ -245,32 +316,16 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
                 port: 8080
               }
               periodSeconds: 5
-              failureThreshold: 30
+              // Scale to zero: the database wait (up to 120 s) runs BEFORE the server listens, so 60 x 5 s = 300 s.
+              failureThreshold: scaleToZero ? 60 : 30
             }
           ]
         }
       ]
       scale: {
-        minReplicas: minReplicas
+        minReplicas: scaleToZero ? 0 : minReplicas
         maxReplicas: maxReplicas
-        rules: enableQueueScaling ? [
-          {
-            name: 'queued-tasks'
-            custom: {
-              type: 'mssql'
-              metadata: {
-                query: queueQuery
-                targetValue: string(queueTargetPerReplica)
-              }
-              auth: [
-                {
-                  secretRef: 'scaler-connection'
-                  triggerParameter: 'connectionString'
-                }
-              ]
-            }
-          }
-        ] : []
+        rules: concat(mssqlRules, scaleToZeroRules)
       }
     }
   }

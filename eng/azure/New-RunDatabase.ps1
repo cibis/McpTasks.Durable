@@ -17,6 +17,8 @@ param(
     [string]$ExportDatabase = '',
     [string]$RunnerIp = '',
     [switch]$ProbeEgress,
+    # Scale-to-zero profile (CLD-090): a serverless database (GP_S_Gen5_1, auto-pause after 15 minutes); -Sku is ignored.
+    [switch]$Serverless,
     [switch]$DryRun
 )
 
@@ -35,6 +37,7 @@ if ($DryRun) {
         '--server', $n.SqlServer, '--name', "runner-$Phase", '--start-ip-address', '<runner ip>', '--end-ip-address', '<runner ip>')
     Invoke-Az -DryRun -Arguments @('deployment', 'group', 'create', '--resource-group', $n.ResourceGroup,
         '--name', "dbs-$RunId-$Phase", '--template-file', 'deploy/azure/modules/sql-databases.bicep', '--parameters', '@<file>')
+    if ($Serverless) { Write-Host "[dry-run] serverless database (GP_S_Gen5_1, auto-pause after 15 minutes, minimum 0.5 vCore): $($Names -join ', ')" }
     if ($ProbeEgress) { & "$PSScriptRoot/Open-RunnerFirewall.ps1" -RunId $RunId -Phase $Phase -DryRun }
     return
 }
@@ -60,6 +63,7 @@ try {
             databaseNames = @{ value = @($Names) }
             sku           = @{ value = $Sku }
             collation     = @{ value = $Collation }
+            serverless    = @{ value = [bool]$Serverless }
         }
     }
     ($doc | ConvertTo-Json -Depth 6) | Set-Content -Path $file -Encoding ascii

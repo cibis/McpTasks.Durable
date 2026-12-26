@@ -150,6 +150,12 @@ ingress, all sharing one Azure SQL database, which is the only point of coordina
 Service Bus (broker mode) carries only wake-ups and signals between the instances, never task data; the database
 stays the only shared state.
 
+Optional scale to zero (`Start-AzureEnv.ps1 -Name dev1 -Profile scale-to-zero`, SQL Server only, at most one
+replica): the sample server runs no replica while no task runs, waits or is queued, and Azure SQL serverless pauses
+after 15 minutes idle. Measured once on Azure (Canada East): the replica was gone about 6 minutes after the last
+task ended, and the first call from idle, with the database paused, was answered in 27 s. See section 27 of
+[deploy/azure/SETUP.md](deploy/azure/SETUP.md).
+
 Broker mode against polling mode (measured on Azure SQL with Service Bus): idle database load is about 75 to 80 % lower,
 a cancel or an answer reaching another instance takes tens of milliseconds instead of hundreds, and a sustained load
 with many instances and long tasks used about 37 % fewer statements. At high task rates (25 tasks/s and more, measured locally) the

@@ -9,6 +9,7 @@ Test sessions cannot read implementation under `src/` or `samples/`; they see sp
 | `McpTasks.Durable.PostgreSql.Tests/` | tests | Conformance suite on PostgreSQL + PG-* rows | `docs/specs/postgresql.md`, `docs/specs/conformance.md` |
 | `McpTasks.Durable.SqlServer.Tests/` | tests | Conformance suite on SQL Server + SQL-* rows | `docs/specs/sqlserver.md`, `docs/specs/conformance.md` |
 | `McpTasks.Durable.AzureServiceBus.Tests/` | servicebus | The Service Bus signal broker (SBR-*, HST-045). Azure only: every class carries `Category=Azure`, and every test is skipped without `MCPTASKS_SERVICEBUS_NAMESPACE` | `docs/specs/servicebus.md` |
+| `McpTasks.Sample.Server.Tests/` | tests | Unit tests of the sample server's database wait (`DatabaseWait.RunAsync`, REF-043 to REF-045) with a fake `TimeProvider` and a capturing logger; no Docker; part of the fast subset | `docs/specs/reference.md` rows REF-043 to REF-045 |
 | `McpTasks.SystemTests/` | system-tests | Chaos CH-01…16, load LT-L1…L8 | `McpTasks.SystemTests/CLAUDE.md` |
 | `McpTasks.AuthenticatedSample.Tests/` | system-tests | The authenticated sample server (`samples/McpTasks.Sample.Authenticated`): rejection cases and owner isolation with real signed tokens from a local issuer; black-box over HTTP; the same tests also run in broker mode (in-memory broker locally, real Service Bus on Azure) | `docs/specs/reference.md` (authentication rows), the sample's README |
 

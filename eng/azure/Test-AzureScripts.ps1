@@ -57,9 +57,13 @@ Assert-True ($full.DatabaseCount -le 5) 'standard full run has at most 5 databas
 $st2 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true) -Prices $prices
 Write-Host ("       full run with stage 2 (90 min): {0} USD, {1} databases" -f $st2.AzureUsd, $st2.DatabaseCount)
 Assert-True ($st2.DatabaseCount -le 6) 'full run with stage 2 has at most 6 databases'
-Assert-True ($st2.AzureUsd -gt 1.00 -and $st2.AzureUsd -lt 1.20) 'stage 2 at 90 minutes is reported above 1.00 USD (CLD-017: the guard needs a deliberate budget)'
+Assert-True ($st2.AzureUsd -gt 0.90 -and $st2.AzureUsd -le 1.00) "stage 2 at 90 minutes is estimated at 0.9811 USD, inside the default budget: no environment fee ($($st2.AzureUsd))"
+Assert-True ([double]$prices.containerApps.environmentPerHour -eq 0) 'the Container Apps environment fee is 0 (Consumption-only environment, no fee on the real bill)'
+Assert-True (-not (@($st2.Lines | Where-Object { $_.Item -match 'environment' }).Count)) 'the stage 2 estimate has no environment line'
+$hostHour = Get-EnvCost -ProfileName hosting -Databases 1 -Sku S1 -ExpiresHours 8 -Prices $prices
+Assert-True ([math]::Abs($hostHour.PerHourUsd - 0.1886) -lt 0.0005) "the hosting estimate per hour no longer includes an environment fee (0.1886, was 0.2886; $($hostHour.PerHourUsd))"
 $st2s1 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemSku 'S1') -Prices $prices
-Assert-True ($st2s1.AzureUsd -gt 1.00 -and $st2s1.AzureUsd -lt 1.10) "stage 2 with an S1 system database is reported above 1.00 USD ($($st2s1.AzureUsd))"
+Assert-True ($st2s1.AzureUsd -gt 0.80 -and $st2s1.AzureUsd -lt $st2.AzureUsd) "stage 2 with an S1 system database is cheaper than with S2 ($($st2s1.AzureUsd))"
 $st2s40 = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemMinutes 40) -Prices $prices
 Assert-True ($st2s40.AzureUsd -le 1.00) "stage 2 of 40 minutes fits 1.00 USD ($($st2s40.AzureUsd))"
 $st2long = Get-RunCostEstimate -Usage (New-StandardUsage -Tier 'full' -Groups 4 -GroupSku 'S2' -Stage2 $true -SystemMinutes 150) -Prices $prices
@@ -78,7 +82,7 @@ Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 above the budget'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for the standard full run'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2
-Assert-True ($LASTEXITCODE -eq 1) 'the script exits 1 for stage 2 at the default 1.00 budget (estimate 1.18)'
+Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 at the default 1.00 budget (estimate 0.9811, no environment fee)'
 $null = & $psExe -NoProfile -File (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') -Tier full -Groups 4 -Stage2 -BudgetUsd 1.20
 Assert-True ($LASTEXITCODE -eq 0) 'the script exits 0 for stage 2 with a deliberately raised budget'
 
@@ -104,7 +108,7 @@ Assert-True ($wfText -notmatch '=\s*@\(\s*''-[A-Za-z]') 'no workflow builds an a
 Assert-True ($wfText -match '\$a\s*=\s*@\{\s*Tier\s*=' -and $wfText -match '\$a\.Groups\s*=\s*\[int\]' -and $wfText -match '\$a\.Stage2\s*=\s*\$true') 'the cost estimate step splats a hashtable'
 $splat = @{ Tier = 'full'; Groups = [int]'4'; Stage2 = $true }
 $splatOut = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splat -BudgetUsd 1.20 *>&1 | Out-String
-Assert-True ($splatOut -notmatch 'Cannot validate argument' -and $splatOut -match '1\.1') 'the hashtable shape binds Tier, Groups and Stage2 in Get-RunCostEstimate.ps1'
+Assert-True ($splatOut -notmatch 'Cannot validate argument' -and $splatOut -match '0\.98') 'the hashtable shape binds Tier, Groups and Stage2 in Get-RunCostEstimate.ps1'
 $splatF = @{ Tier = 'fast' }
 $splatFast = & (Join-Path $PSScriptRoot 'Get-RunCostEstimate.ps1') @splatF *>&1 | Out-String
 Assert-True ($splatFast -notmatch 'Cannot validate argument') 'the fast tier binds with a hashtable'
@@ -730,8 +734,8 @@ finally { if (Test-Path -LiteralPath $docRoot) { Remove-Item -LiteralPath $docRo
 $setupProblems = @(Get-SetupDocProblems $repo)
 $setupProblems | ForEach-Object { Write-Host "       $_" }
 Assert-True ($setupProblems.Count -eq 0) 'SETUP.md and the documents agree with the scripts, templates and the spec (the real repository)'
-Assert-True ($settext.Contains('0.0403') -and $settext.Contains('0.2886')) 'SETUP.md quotes the current hourly cost estimates of a developer environment'
-Assert-True ($settext.Contains('0.2956') -and $settext.Contains('2.5084') -and $settext.Contains('0.167') -and $settext -match 'az acr build' -and $settext -match 'InvalidDeploymentLocation' -and $settext -match 'az deployment sub delete --name mcptasks-dev-' -and $settext -match 'TasksOperationsNotAllowed' -and $settext -match 'Checklist of the build route') 'SETUP.md quotes the registry numbers, the build route, its two known errors and the checklist of the build route (CLD-056 to CLD-058)'
+Assert-True ($settext.Contains('0.0403') -and $settext.Contains('0.1886')) 'SETUP.md quotes the current hourly cost estimates of a developer environment'
+Assert-True ($settext.Contains('0.1956') -and $settext.Contains('1.7084') -and $settext.Contains('0.167') -and $settext -match 'az acr build' -and $settext -match 'InvalidDeploymentLocation' -and $settext -match 'az deployment sub delete --name mcptasks-dev-' -and $settext -match 'TasksOperationsNotAllowed' -and $settext -match 'Checklist of the build route') 'SETUP.md quotes the registry numbers, the build route, its two known errors and the checklist of the build route (CLD-056 to CLD-058)'
 Assert-True ((Read-Text '.github/workflows/pr.yml') -match 'Test-SetupDocs\.ps1' -and (Read-Text '.github/workflows/pr.yml') -match '(?s)script-self-tests:.*Test-SetupDocs\.ps1.*secret-scan:') 'pr.yml runs the drift guard in the job script-self-tests'
 
 Write-Host '== runtime board with the environment (CLD-060 to CLD-063)'
@@ -828,7 +832,7 @@ Assert-True ($main -match "var appBroker = deployHosting && deployServiceBus" -a
 Assert-True ($main -match '(?s)var testPrincipals = empty\(dataPrincipalId\).*?var appPrincipals = deployHosting \?.*?identityPrincipalId') 'main.bicep: the data principals are the test identity and, with hosting, the managed identity'
 $ca = Read-Text 'deploy/azure/modules/container-apps.bicep'
 foreach ($s in 'ServiceBus__Namespace', 'Sample__ManagedIdentityClientId') { Assert-True ($ca.Contains("name: '$s'")) "container-apps.bicep sets $s (CLD-069)" }
-Assert-True ($ca -match "(?s)name: 'Tasks__Provider'\s*value: 'sqlserver'" -and $ca -match '(?m)^var brokerEnv = empty\(serviceBusNamespace\)' -and $ca -match '(?m)^var azureIdentityEnv = !empty\(serviceBusNamespace\)' -and $ca -match 'concat\(\[[\s\S]*?\], brokerEnv, azureIdentityEnv\)') 'the app and the job run on SQL Server and get the broker settings only when a namespace is given'
+Assert-True ($ca -match "(?s)name: 'Tasks__Provider'\s*value: 'sqlserver'" -and $ca -match '(?m)^var brokerEnv = empty\(serviceBusNamespace\)' -and $ca -match '(?m)^var azureIdentityEnv = \(!empty\(serviceBusNamespace\) \|\| scaleToZero\)' -and $ca -match 'concat\(\[[\s\S]*?\], brokerEnv, azureIdentityEnv\)') 'the app and the job run on SQL Server and get the broker settings only when a namespace is given'
 Assert-True (([regex]::Matches($ca, "env: concat\(commonEnv, \[\s*\{\s*name: 'ConnectionStrings__Tasks'")).Count -eq 2 -and $ca -notmatch "name: 'ConnectionStrings__TasksControl'") 'the app and the job always get the SQL connection string, and TasksControl is never set'
 
 Write-Host '== Service Bus: scripts (CLD-068, CLD-069)'
@@ -874,7 +878,7 @@ $tb = Get-TierCost -Definition (Get-TierDefinition -Tier broker) -Prices $prices
 $tbw = Get-TierCost -Definition (Get-TierDefinition -Tier broker -WithSample) -Prices $prices
 $tbs = Get-TierCost -Definition (Get-TierDefinition -Tier broker -SystemTests) -Prices $prices
 Write-Host ("       tier broker {0} USD, broker with the sample {1} USD, broker with system tests {2} USD" -f $tb.PeriodUsd, $tbw.PeriodUsd, $tbs.PeriodUsd)
-Assert-True ([math]::Abs($tb.PeriodUsd - 0.1143) -lt 0.0005 -and [math]::Abs($tbw.PeriodUsd - 0.6359) -lt 0.0005 -and [math]::Abs($tbs.PeriodUsd - 1.5092) -lt 0.0005) 'tier estimates: broker 0.1143, broker with the sample 0.6359 (two namespaces), broker with system tests 1.5092 USD (CLD-072)'
+Assert-True ([math]::Abs($tb.PeriodUsd - 0.1143) -lt 0.0005 -and [math]::Abs($tbw.PeriodUsd - 0.5359) -lt 0.0005 -and [math]::Abs($tbs.PeriodUsd - 1.2092) -lt 0.0005) 'tier estimates: broker 0.1143, broker with the sample 0.5359 (two namespaces), broker with system tests 1.2092 USD (CLD-072)'
 $dB = Get-TierDefinition -Tier broker; $dW = Get-TierDefinition -Tier broker -WithSample; $dS = Get-TierDefinition -Tier broker -SystemTests
 Assert-True ($dB.ServiceBus -and $dB.Profile -eq 'database' -and $dB.Sku -eq 'S2' -and $dB.Databases -eq 1 -and $dW.Profile -eq 'hosting' -and $dS.Profile -eq 'hosting' -and $dS.WithSample -and $dS.RunHours -eq 3) 'tiers: broker = one S2 database (like the fast tier) with Service Bus; -WithSample and -SystemTests = hosting on SQL Server with the broker'
 $n1 = New-TierEnvName -Tier broker; $n2 = New-TierEnvName -Tier broker
@@ -916,7 +920,7 @@ foreach ($o in $dryTb, $dryTbw) {
     Assert-True ($iTest -ge 0 -and $iDown -gt $iTest -and $o -match 'az group delete --name rg-mcptasks-dev-t-') 'the teardown runs after the tests and deletes the group'
     Assert-True ($o -notmatch 'Password=' -and $o -notmatch '[A-Za-z0-9]{32}') 'tier dry run output holds no password'
 }
-Assert-Throws { & $tierScript -Tier broker -Location westeurope -SystemTests -DryRun } 'above the budget' 'broker with system tests (1.5092 USD) is refused at the default budget of 1.00 USD'
+Assert-Throws { & $tierScript -Tier broker -Location westeurope -SystemTests -DryRun } 'above the budget' 'broker with system tests (1.2092 USD) is refused at the default budget of 1.00 USD'
 Assert-Throws { & $tierScript -Tier other -Location westeurope -DryRun } 'Invalid -Tier' 'an unknown tier is refused'
 $tierText = Read-Text 'eng/azure/Invoke-AzureTier.ps1'
 Assert-True ($tierText -match '(?s)finally \{.*?Restore-EnvVars \$saved.*?Stop-AzureEnv\.ps1" -Name \$Name -Yes' -and $tierText -match '\$started = \$true' -and $tierText -notmatch 'Write-Host[^\r\n]*\$env2\.(Tests|System)\[') 'Invoke-AzureTier: the teardown is in finally, the caller variables are restored, values are never printed (CLD-071)'
@@ -939,7 +943,7 @@ $bo = & $psExe -NoProfile -File (Join-Path $repo 'eng/test-azure-fast.ps1') -Tie
 $env:MCPTASKS_SERVICEBUS_NAMESPACE = $savedSb; $env:MCPTASKS_SQLSERVER_CONNECTION = $savedSq
 Assert-True ($qe -eq 2 -and $qo -match 'MCPTASKS_SQLSERVER_CONNECTION is not set' -and $be -eq 2 -and $bo -match 'MCPTASKS_SERVICEBUS_NAMESPACE is not set') 'test-azure-fast.ps1 exits 2 with a clear message when a tier variable is unset (CLD-070)'
 $setupText3 = Read-Text 'deploy/azure/SETUP.md'
-Assert-True ($setupText3 -match '(?m)^## 23\. Broker tier' -and $setupText3.Contains('0.1143') -and $setupText3.Contains('0.6359') -and $setupText3.Contains('1.5092') -and $setupText3 -match 'leader' -and $setupText3 -match 'Broker=Real' -and $setupText3 -match 'Invoke-AzureTier\.ps1' -and $setupText3 -match 'MCPTASKS_SERVICEBUS_NAMESPACE' -and $setupText3 -match '\| 11 \|.*\| 23 \|') 'SETUP.md section 23 quotes the tier costs and variables; the checklist names it (CLD-072)'
+Assert-True ($setupText3 -match '(?m)^## 23\. Broker tier' -and $setupText3.Contains('0.1143') -and $setupText3.Contains('0.5359') -and $setupText3.Contains('1.2092') -and $setupText3 -match 'leader' -and $setupText3 -match 'Broker=Real' -and $setupText3 -match 'Invoke-AzureTier\.ps1' -and $setupText3 -match 'MCPTASKS_SERVICEBUS_NAMESPACE' -and $setupText3 -match '\| 11 \|.*\| 23 \|') 'SETUP.md section 23 quotes the tier costs and variables; the checklist names it (CLD-072)'
 
 Write-Host '== parity run: the same stages with and without the broker (CLD-073 to CLD-075)'
 $sbb2 = Read-Text 'deploy/azure/modules/service-bus.bicep'
@@ -958,7 +962,7 @@ $pnS = New-ParityEnvName -Tier sqlserver; $pnB = New-ParityEnvName -Tier broker
 Assert-True ((Test-EnvName $pnS) -and $pnS -cmatch '^p-sql-[a-z0-9]{6}$' -and (Test-EnvName $pnB) -and $pnB -cmatch '^p-sb-[a-z0-9]{6}$' -and (New-ParityEnvName -Tier broker -Suffix abc123) -ceq 'p-sb-abc123') 'parity environment names: p-sql-/p-sb- + 6 random, valid environment names'
 $pcS = Get-ParityCost -Definition $pdS -Prices $prices; $pcB = Get-ParityCost -Definition $pdB -Prices $prices
 Write-Host ("       parity sqlserver {0} USD, parity broker {1} USD" -f $pcS.PeriodUsd, $pcB.PeriodUsd)
-Assert-True ([math]::Abs($pcS.PeriodUsd - 2.6382) -lt 0.0005 -and [math]::Abs($pcB.PeriodUsd - 2.7192) -lt 0.0005 -and $pcB.PeriodUsd -lt 3.00) 'parity estimates: sqlserver 2.6382, broker 2.7192 USD, both under the default budget 3.00 (CLD-075)'
+Assert-True ([math]::Abs($pcS.PeriodUsd - 2.3382) -lt 0.0005 -and [math]::Abs($pcB.PeriodUsd - 2.4192) -lt 0.0005 -and $pcB.PeriodUsd -lt 3.00) 'parity estimates: sqlserver 2.3382, broker 2.4192 USD, both under the default budget 3.00 (CLD-075)'
 $qp = Get-ParityQueuePairs -Groups @('g1', 'g2', 'g3', 'g4')
 $allNums = @($qp.Values | ForEach-Object { $_ -split ',' } | ForEach-Object { [int]$_ })
 Assert-True ($qp['fast'] -ceq '1,2,3,4' -and $qp['g1'] -ceq '5,6,7' -and $qp['g4'] -ceq '14,15,16' -and $allNums.Count -eq 16 -and @($allNums | Sort-Object -Unique).Count -eq 16 -and ($allNums | Measure-Object -Maximum).Maximum -eq 16) 'queue pair sets: disjoint, within 1..16, fast 1-4, 3 per group'
@@ -999,7 +1003,7 @@ Assert-Throws { & $parityScript -Tier other -Location westeurope -DryRun } 'Inva
 $parityText = Read-Text 'eng/azure/Invoke-AzureParity.ps1'
 Assert-True ($parityText -match '(?s)finally \{.*?Stop-Process.*?Restore-EnvVars \$saved.*?Stop-AzureEnv\.ps1" -Name \$Name -Yes.*?Format-ParitySummary' -and $parityText -match '\$started = \$true' -and $parityText -notmatch 'Write-Host[^\r\n]*\$(secrets|vars)\b' -and $parityText -match "TestResults/azure-parity/") 'Invoke-AzureParity: group processes stopped, variables restored, teardown and summary in finally; values never printed; logs under TestResults (CLD-074, CLD-075)'
 $setupText4 = Read-Text 'deploy/azure/SETUP.md'
-Assert-True ($setupText4 -match '(?m)^## 24\. Parity run' -and $setupText4.Contains('2.6382') -and $setupText4.Contains('2.7192') -and $setupText4 -match 'MCPTASKS_SERVICEBUS_QUEUE_PAIRS' -and $setupText4 -match 'Invoke-AzureParity\.ps1' -and $setupText4 -match '\| 12 \|.*\| 24 \|') 'SETUP.md section 24 quotes the parity costs and variables; the checklist names it (CLD-075)'
+Assert-True ($setupText4 -match '(?m)^## 24\. Parity run' -and $setupText4.Contains('2.3382') -and $setupText4.Contains('2.4192') -and $setupText4 -match 'MCPTASKS_SERVICEBUS_QUEUE_PAIRS' -and $setupText4 -match 'Invoke-AzureParity\.ps1' -and $setupText4 -match '\| 12 \|.*\| 24 \|') 'SETUP.md section 24 quotes the parity costs and variables; the checklist names it (CLD-075)'
 
 Write-Host '== monitoring module (CLD-077 to CLD-080)'
 $monB = Read-Text 'deploy/azure/modules/monitoring.bicep'
@@ -1184,6 +1188,88 @@ $specLm = Read-Text 'docs/specs/cloud.md'; $setupLm = Read-Text 'deploy/azure/SE
 Assert-True ($specLm -match '\| CLD-081 \|' -and $specLm -match '\| CLD-082 \|' -and $specLm -match '\| CLD-083 \|' -and $setupLm -match '(?m)^## 26\. Load measurement' -and $setupLm -match 'Invoke-AzureLoadMeasure\.ps1' -and $setupLm -match '-MaxUsd' -and $setupLm -match '-MaxMinutes') 'the spec has CLD-081 to CLD-083 and SETUP.md section 26 describes the runner and its caps'
 Remove-Item -LiteralPath $lmLedger -ErrorAction SilentlyContinue
 
+Write-Host '== scale-to-zero profile (CLD-084 to CLD-092)'
+$caz = Read-Text 'deploy/azure/modules/container-apps.bicep'
+$mainz = Read-Text 'deploy/azure/main.bicep'
+$stq = Read-Text 'deploy/azure/modules/storage-queue.bicep'
+$sqlz = Read-Text 'deploy/azure/modules/sql-databases.bicep'
+# main.bicep: opt-in parameter, default false, the queue module and the replicas
+Assert-True ($mainz -match '(?m)^param scaleToZero bool = false' -and $mainz -match '(?m)^var scaleToZeroOn = deployHosting && scaleToZero' -and $mainz -match "module busyQueue 'modules/storage-queue\.bicep' = if \(scaleToZeroOn\)" -and $mainz -match '(?m)^param maxReplicas int = 4') 'main.bicep: scaleToZero is opt-in (default false, needs the hosting), maxReplicas defaults to 4, the queue module only with it'
+Assert-True ($caz -match '(?m)^param scaleToZero bool = false' -and $caz -match "(?m)^param busyQueueName string = 'busy'" -and $caz -match '(?m)^param busyStorageAccountName string' -and $caz -match '(?m)^@minValue\(1\)\s*\r?\nparam maxReplicas int = 4' -and $caz -match 'more than one replica') 'container-apps: scaleToZero default false, busy account and queue parameters, maxReplicas with the caveat'
+# the rules
+Assert-True ($caz -match "(?s)name: 'http'\s*http: \{\s*metadata: \{\s*concurrentRequests: '10'") 'scale rules: an explicit HTTP rule with 10 concurrent requests (a custom rule removes the implied one)'
+Assert-True ($caz -match "(?s)name: 'busy-marker'\s*azureQueue: \{\s*accountName: busyStorageAccountName\s*queueName: busyQueueName\s*queueLength: 5\s*identity: identityResourceId") 'scale rules: the queue rule (azureQueue) on the busy account and queue, queueLength 5, with the identity of the app'
+Assert-True ($caz -match '(?s)var mssqlRules = \(enableQueueScaling && !scaleToZero\) \?' -and $caz -match "\(enableQueueScaling && !scaleToZero\) \? \[\s*\{\s*name: 'scaler-connection'" -and $caz -match 'rules: concat\(mssqlRules, scaleToZeroRules\)') 'the mssql rule and its secret exist only without scaleToZero (it would keep the database awake)'
+Assert-True (($caz -notmatch '(?m)^\s+identity: identityResourceId') -or $caz -match "resource app 'Microsoft\.App/containerApps@2025-01-01'") 'the app resource uses API 2025-01-01 whenever a scale rule has an identity (2024-03-01 rejects it)'
+Assert-True ($caz -match "resource app 'Microsoft\.App/containerApps@2025-01-01'" -and $caz -match "resource migrate 'Microsoft\.App/jobs@2024-03-01'" -and $caz -match "managedEnvironments@2024-03-01") 'only the app resource is on 2025-01-01; the environment and the job stay on 2024-03-01'
+$szRulesText = [regex]::Match($caz, '(?s)var scaleToZeroRules = .*?\r?\n\] : \[\]').Value
+Assert-True (([regex]::Matches($caz, "type: 'mssql'")).Count -eq 1 -and $szRulesText.Length -gt 100 -and $szRulesText -notmatch 'mssql' -and $szRulesText -notmatch 'custom') 'the mssql rule is defined once, in mssqlRules, never in the scale-to-zero rules'
+Assert-True ($caz -match 'minReplicas: scaleToZero \? 0 : minReplicas' -and $caz -match 'maxReplicas: maxReplicas') 'replicas: minReplicas 0 with scaleToZero, maxReplicas passed through'
+Assert-True ($caz -match 'failureThreshold: scaleToZero \? 60 : 30' -and $caz -match "(?s)type: 'Startup'.*?periodSeconds: 5") 'the startup probe is 60 x 5 s = 300 s with scaleToZero, 30 otherwise'
+Assert-True ($caz -match 'terminationGracePeriodSeconds: terminationGracePeriodSeconds' -and $caz -match 'param terminationGracePeriodSeconds int = 330') 'the termination grace period is untouched (330)'
+# the settings: serving container only
+Assert-True ($caz -match "(?s)var scaleToZeroEnv = scaleToZero \? \[.*?'Sample__BusyMarker__StorageAccount'.*?busyStorageAccountName.*?'Sample__BusyMarker__QueueName'.*?busyQueueName.*?'Sample__DatabaseWaitSeconds'\s*value: '120'" -and $caz -match '\], monitoringEnv, scaleToZeroEnv\)' -and ([regex]::Matches($caz, 'scaleToZeroEnv')).Count -eq 2) 'the busy marker and the database wait (120) go to the serving container only, not to the migrate job'
+Assert-True ($caz -match '(?m)^var azureIdentityEnv = \(!empty\(serviceBusNamespace\) \|\| scaleToZero\)') 'Sample__ManagedIdentityClientId is also set with scaleToZero (app and job)'
+# defaults unchanged
+Assert-True ($caz -match "(?s)name: 'queued-tasks'\s*custom: \{\s*type: 'mssql'") 'the mssql rule stays available without scaleToZero'
+# the Storage account
+Assert-True ($stq -match "kind: 'StorageV2'" -and $stq -match "name: 'Standard_LRS'" -and $stq -match 'allowSharedKeyAccess: false' -and $stq -match "minimumTlsVersion: 'TLS1_2'" -and $stq -match 'allowBlobPublicAccess: false' -and $stq -match 'supportsHttpsTrafficOnly: true') 'storage-queue: StorageV2, Standard_LRS, shared key off, TLS 1.2, no public blob access, https only'
+Assert-True ($stq -match 'queueServices@' -and $stq -match "param queueName string = 'busy'" -and $stq -match 'queueServices/queues@' -and $stq -match '(?m)^\s+tags: tags') 'storage-queue: the queue service and the queue busy, the account carries the tags'
+Assert-True ($stq -match '974c5e8b-45b9-4653-ba55-5f855dd0fb88' -and $stq -notmatch 'c6a89b2d-59bc-44d0-9896-0f6e12d7b80a' -and $stq -notmatch '19e7f393-937e-4f77-808e-94535e297925' -and ([regex]::Matches($stq, "Microsoft\.Authorization/roleAssignments@")).Count -eq 1 -and $stq -match 'scope: account' -and $stq -match "principalType: 'ServicePrincipal'" -and $stq -match 'guid\(account\.id, principalId,') 'storage-queue: ONE role, Storage Queue Data Contributor, for the identity at the account scope'
+# the database
+Assert-True ($sqlz -match '(?m)^param serverless bool = false' -and $sqlz -match "'GP_S_Gen5_1'" -and $sqlz -match "tier: 'GeneralPurpose'" -and $sqlz -match "family: 'Gen5'" -and $sqlz -match 'capacity: 1' -and $sqlz -match 'autoPauseDelay: 15' -and $sqlz -match "minCapacity: json\('0\.5'\)" -and $sqlz -match "requestedBackupStorageRedundancy: 'Local'" -and $sqlz -match 'zoneRedundant: false') 'sql-databases: serverless GP_S_Gen5_1, auto-pause 15, minimum 0.5 vCore, local backups, no zone redundancy'
+Assert-True ($sqlz -match "(?s)\} : \{\s*name: sku\s*tier: 'Standard'" -and $sqlz -match "(?s)@allowed\(\[\s*'S0'\s*'S1'\s*'S2'\s*\]\)\s*param sku string = 'S1'" -and $sqlz -match 'maxSizeBytes: maxSizeBytes') 'sql-databases: with serverless false the DTU sku, the allowed list and the size are as before'
+Assert-True ((Read-Text 'eng/azure/New-RunDatabase.ps1') -match '\[switch\]\$Serverless' -and (Read-Text 'eng/azure/New-RunDatabase.ps1') -match 'serverless\s+= @\{ value = \[bool\]\$Serverless \}') 'New-RunDatabase: -Serverless passes the parameter serverless'
+# names
+$saN = (Get-RunNames 'dev-dev1').StorageAccount
+Assert-True ($saN -cmatch '^[a-z0-9]{3,24}$' -and $saN -cmatch '^stmt[0-9a-f]{16}$' -and $saN.Length -eq 20 -and $saN -ceq (Get-StorageAccountName 'dev-dev1')) 'storage account name: stmt + 16 hex, 20 characters, lowercase letters and digits'
+Assert-True ($saN -cne (Get-StorageAccountName 'dev-dev2') -and (Get-StorageAccountName ('a' * 24)) -cmatch '^[a-z0-9]{3,24}$') 'storage account name differs per run and is valid for the longest run ID'
+Assert-True ((Get-StorageAccountName 'dev-dev1') -cne ('stmt' + (Get-RunHashSuffix 'dev-dev1' 'servicebus'))) 'the storage account name is derived with its own purpose'
+# the profile in the helpers
+$szDb = @(Get-EnvDatabaseNames -ProfileName scale-to-zero -Databases 1)
+Assert-True ($szDb.Count -eq 1 -and $szDb[0] -ceq 'app') 'scale-to-zero: the only database is app'
+Assert-Throws { Get-EnvDatabaseNames -ProfileName scale-to-zero -Databases 2 } 'only the serverless database app' 'scale-to-zero refuses -Databases other than the default'
+$provSz = @(Get-EnvRequiredProviders scale-to-zero -Registry)
+Assert-True (($provSz -contains 'Microsoft.Storage') -and ($provSz -contains 'Microsoft.App') -and ($provSz -contains 'Microsoft.KeyVault') -and @(Get-EnvRequiredProviders hosting) -notcontains 'Microsoft.Storage') 'providers: Microsoft.Storage only with the scale-to-zero profile (plus the hosting ones)'
+Assert-True ((Get-PermissionAdvice -Roles @('Contributor') -ProfileName scale-to-zero).Level -eq 'warn' -and (Get-PermissionAdvice -Roles @('Owner') -ProfileName scale-to-zero).Level -eq 'ok') 'scale-to-zero needs a role that writes role assignments, like hosting'
+# the estimate
+Assert-True ($prices.sqlServerless.vcoreHourGen5 -eq 0.521758 -and $prices.sqlServerless.minVcores -eq 0.5 -and $prices.sqlServerless.storagePerGbMonth -eq 0.115 -and $prices.sqlServerless.note -match 'only while the database is active') 'prices.json: serverless 0.521758 USD per vCore-hour, 0.5 vCore, 0.115 USD per GB and month, with the note'
+$planSz = Get-EnvPlan -Name dev1 -ProfileName scale-to-zero -Databases 1 -Sku S1 -ExpiresHours 8 -Prices $prices
+$planSzR = Get-EnvPlan -Name dev1 -ProfileName scale-to-zero -Databases 1 -Sku S1 -ExpiresHours 8 -Prices $prices -Registry
+Write-Host ("       scale-to-zero: {0} USD per active hour, {1} USD for 8 h, idle {2} USD per month (with registry {3} USD per month)" -f $planSz.Cost.PerHourUsd, $planSz.Cost.PeriodUsd, $planSz.IdleMonthUsd, $planSzR.IdleMonthUsd)
+Assert-True ([math]::Abs($planSz.Cost.PerHourUsd - (0.5 * 0.521758 + 0.5 * 0.000024 * 3600 + 1 * 0.000003 * 3600)) -lt 0.0006) "scale-to-zero estimate per active hour: 0.5 vCore x 0.521758 plus ONE replica (0.3149; $($planSz.Cost.PerHourUsd))"
+Assert-True (@($planSz.Cost.Lines | Where-Object { $_.Item -like 'database app serverless*' }).Count -eq 1 -and @($planSz.Cost.Lines | Where-Object { $_.Item -like 'database app S? x*' }).Count -eq 0) 'the serverless database has its own estimate line (not a DTU line)'
+Assert-True ([math]::Abs($planSz.IdleMonthUsd - 0.23) -lt 0.0001 -and [math]::Abs($planSzR.IdleMonthUsd - (0.23 + 30 * 0.167)) -lt 0.0001) 'idle per month: 2 GB x 0.115 = 0.23 USD, plus 30 registry days with the registry'
+Assert-True ($null -eq $planHost.IdleMonthUsd -and $null -eq $planDb.IdleMonthUsd) 'only the scale-to-zero plan has an idle figure'
+Assert-True ([math]::Abs($planHost.Cost.PerHourUsd - 0.1886) -lt 0.0005 -and [math]::Abs($planDb.Cost.PerHourUsd - 0.0403) -lt 0.0005) 'the other profiles estimate as before'
+$planSzTxt = (Format-EnvPlan -Plan $planSz -Location westeurope) -join "`n"
+Assert-True ($planSzTxt -match 'profile: scale-to-zero' -and $planSzTxt -match 'serverless GP_S_Gen5_1, auto-pause after 15 min, minimum 0\.5 vCore' -and $planSzTxt -match "queue 'busy'" -and $planSzTxt -match 'scales to zero' -and $planSzTxt -match 'IDLE PER MONTH : about 0\.23 USD' -and $planSzTxt -match 'estimate' -and $planSzTxt -match 'ESTIMATED COST') 'the plan names the profile, the serverless database, the queue, the zero scale and an idle figure per month'
+Assert-True ($planSz.Names.StorageAccount -cmatch '^stmt[0-9a-f]{16}$' -and $planSzTxt.Contains($planSz.Names.StorageAccount)) 'the plan names the storage account'
+$rowSz = Get-EnvRow -Group ([pscustomobject]@{ name = 'rg-mcptasks-dev-dev1'; location = 'x'; tags = [pscustomobject]@{ 'env-name' = 'dev1'; 'env-profile' = 'scale-to-zero'; 'env-databases' = '0'; 'env-sku' = 'S1'; created = '2026-12-04T10:00:00Z'; expires = '2026-12-04T18:00:00Z' } }) -Now ([datetime]::Parse('2026-12-04T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)) -Prices $prices
+Assert-True ($rowSz.CostSoFarUsd -gt 0.6) 'Show estimates the cost so far of a scale-to-zero environment (serverless database, one replica)'
+# the scripts: refusals and the dry run
+function global:az { throw 'az must not be called in a dry run' }
+Assert-Throws { & $startScript -Name dev1 -Location westeurope -Profile scale-to-zero -WithBoard -DryRun } 'keep the serverless database awake.*Nothing was created' 'scale-to-zero refuses -WithBoard (the board keeps the database awake)'
+Assert-Throws { & $startScript -Name dev1 -Location westeurope -Profile scale-to-zero -WithMonitoring -DryRun } 'fixed monthly costs.*Nothing was created' 'scale-to-zero refuses -WithMonitoring'
+Assert-Throws { & $startScript -Name dev1 -Location westeurope -Profile scale-to-zero -WithServiceBus -DryRun } 'billed per hour.*Nothing was created' 'scale-to-zero refuses -WithServiceBus'
+Assert-Throws { & $startScript -Name dev1 -Location westeurope -Profile scale-to-zero -Databases 3 -DryRun } 'only the serverless database app' 'scale-to-zero refuses -Databases 3'
+Assert-Throws { & (Join-Path $PSScriptRoot 'Invoke-AzureUp.ps1') -RunId t1 -Location westeurope -Owner x -DeployHosting -ScaleToZero -EnableQueueScaling -Image x -AllowedIpRanges 1.2.3.4 -Database app -DryRun } 'EnableQueueScaling is refused.*Nothing was created' 'Invoke-AzureUp refuses -EnableQueueScaling with -ScaleToZero'
+Assert-Throws { & (Join-Path $PSScriptRoot 'Invoke-AzureUp.ps1') -RunId t1 -Location westeurope -Owner x -ScaleToZero -DryRun } 'needs -DeployHosting' 'Invoke-AzureUp refuses -ScaleToZero without the hosting'
+$drySz = (& $startScript -Name dev1 -Location westeurope -Profile scale-to-zero -DryRun *>&1 | Out-String -Width 400)
+$drySzImg = (& $startScript -Name dev1 -Location westeurope -Profile scale-to-zero -Image 'ghcr.io/example/img:1' -DryRun *>&1 | Out-String -Width 400)
+Remove-Item -Path 'Function:/az' -ErrorAction SilentlyContinue
+Write-Host '--- dry run: Start-AzureEnv.ps1 -Name dev1 -Location westeurope -Profile scale-to-zero ---'
+Write-Host $drySz
+Write-Host '--- end of dry run ---'
+Assert-True ($drySz -notmatch 'must not be called' -and $drySzImg -notmatch 'must not be called') 'the dry runs of the profile call no az command'
+Assert-True ($drySz -match 'profile: scale-to-zero' -and $drySz -match 'databases\s+: app\s+\(serverless' -and $drySz -notmatch 'db1' -and $drySz -match 'IDLE PER MONTH' -and $drySz -match 'provider show --namespace Microsoft\.Storage') 'dry run: the profile, only the database app, the idle figure and the Storage provider check'
+Assert-True (([regex]::Matches($drySz, 'serverless database \(GP_S_Gen5_1, auto-pause after 15 minutes, minimum 0\.5 vCore\): app')).Count -eq 1 -and ([regex]::Matches($drySz, 'scale to zero \(CLD-084\): Storage account stmt[0-9a-f]{16}')).Count -eq 2) 'dry run: one serverless database deployment and the queue in both hosting deployments (migrate job first, then the app)'
+Assert-True ($drySz -match 'container registry crmt[0-9a-f]{16}' -and $drySzImg -notmatch 'container registry crmt' -and $drySzImg -match 'external image' -and $drySzImg -match 'scale to zero \(CLD-084\)') 'dry run: without -Image the per-run registry is built as for hosting; with -Image none'
+Assert-True ($drySz -notmatch '(?i)runtime board|service bus namespace|monitoring \(CLD-077\)') 'dry run: no board, broker or monitoring'
+$szStart = Read-Text 'eng/azure/Start-AzureEnv.ps1'
+Assert-True ($szStart -match "ValidateSet\('database', 'hosting', 'scale-to-zero'\)" -and $szStart -match '-Serverless:\$scaleToZero' -and ([regex]::Matches($szStart, '-ScaleToZero:\$scaleToZero')).Count -eq 2) 'Start: the profile is in the validated set; the serverless database and the profile reach every hosting deployment'
+Assert-True ((Read-Text 'eng/azure/Invoke-AzureUp.ps1') -match 'scaleToZero\s+= @\{ value = \[bool\]\$ScaleToZero \}' -and (Read-Text 'eng/azure/Invoke-AzureUp.ps1') -match 'busyStorageName\s+= @\{ value = \$\(if \(\$ScaleToZero\) \{ \$names\.StorageAccount \}' -and (Read-Text '.github/workflows/azure.yml') -notmatch '(?i)ScaleToZero|scale-to-zero') 'Invoke-AzureUp passes the profile; the CI workflows never use it'
+
 Write-Host '== no secrets or personal data in the files of this module (CLD-023)'
 $files = @()
 $files += Get-ChildItem (Join-Path $repo 'deploy/azure') -Recurse -File
@@ -1203,7 +1289,8 @@ $hits = 0
 $publicBuiltInRoleIds = @('e147488a-f6f5-4113-8e2d-b22465e65bf6',   # Key Vault Crypto Service Encryption User
     '7f951dda-4ed3-4680-a7ca-43fe172d538d',                          # AcrPull (CLD-056)
     '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39',                          # Azure Service Bus Data Sender (CLD-068)
-    '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0')                          # Azure Service Bus Data Receiver (CLD-068)
+    '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0',                          # Azure Service Bus Data Receiver (CLD-068)
+    '974c5e8b-45b9-4653-ba55-5f855dd0fb88')                        # Storage Queue Data Contributor (CLD-089)
 foreach ($f in $files) {
     $t = [IO.File]::ReadAllText($f.FullName)
     foreach ($id in $publicBuiltInRoleIds) { $t = $t.Replace($id, '<built-in-role-id>') }
@@ -1232,7 +1319,7 @@ if (-not $SkipBicep -and (Get-Command az -ErrorAction SilentlyContinue)) {
     Remove-Item 'function:az' -ErrorAction SilentlyContinue
     $azExe = (Get-Command az -CommandType Application | Select-Object -First 1).Source
     $azVer = (& $azExe bicep version --only-show-errors 2>&1 | Out-String); Write-Host "  az: $($azVer.Trim())"
-    foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'modules/service-bus.bicep', 'modules/log-workspace.bicep', 'modules/monitoring.bicep', 'foundation/budget.bicep') {
+    foreach ($b in 'main.bicep', 'modules/sql-server.bicep', 'modules/sql-databases.bicep', 'modules/container-apps.bicep', 'modules/key-vault.bicep', 'modules/container-registry.bicep', 'modules/registry-pull.bicep', 'modules/service-bus.bicep', 'modules/storage-queue.bicep', 'modules/log-workspace.bicep', 'modules/monitoring.bicep', 'foundation/budget.bicep') {
         $p = Join-Path $repo "deploy/azure/$b"
         # stdout and stderr are captured separately (stderr to a temp file), so a stderr notice cannot hide in the generated JSON
         $errFile = [System.IO.Path]::GetTempFileName()

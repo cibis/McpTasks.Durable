@@ -3,10 +3,17 @@
   "region": "US East",
   "source": "Azure Retail Prices API list prices for region. Re-read them for the region you use.",
   "sqlDtuPerDay": { "S0": 0.4839, "S1": 0.9677, "S2": 2.42, "S3": 4.8387 },
+  "sqlServerless": {
+    "vcoreHourGen5": 0.521758,
+    "minVcores": 0.5,
+    "storagePerGbMonth": 0.115,
+    "note": "Azure SQL Database General Purpose serverless, Gen5, list price per vCore-hour read from the Azure Retail Prices API (US East) on 2026-12-25; verify against the price list for your region. Compute is billed per second only while the database is active, at least minVcores while it runs; a paused database costs storage only (storagePerGbMonth, 2 GB database). The estimate counts minVcores x vcoreHourGen5 per ACTIVE hour and assumes the database is active for the whole period, a safe over-estimate (CLD-092). The Storage account of the busy marker (scale-to-zero profile) adds a few cents a month and is not counted."
+  },
   "containerApps": {
     "vcpuPerSecond": 0.000024,
     "memoryGiBPerSecond": 0.000003,
-    "environmentPerHour": 0.10
+    "environmentPerHour": 0,
+    "environmentNote": "Consumption-only environments (no workload profile, as modules/container-apps.bicep creates) have no environment fee: measured on a real bill, hosting environments ran and no Container Apps charge besides vCPU and memory usage appeared. The 0.10 USD per hour is the management fee of the Dedicated plan and does not apply; a future Dedicated profile can set it again."
   },
   "keyVault": {
     "operationsPer10000": 0.03,

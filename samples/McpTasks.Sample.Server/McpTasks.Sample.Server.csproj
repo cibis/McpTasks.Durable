@@ -10,6 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- REF-044: the tests of DatabaseWait (a test project to come). -->
+    <InternalsVisibleTo Include="McpTasks.Sample.Server.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The providers bring the core package, the MCP SDK and their database drivers. -->
     <ProjectReference Include="..\..\src\McpTasks.Durable.PostgreSql\McpTasks.Durable.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\McpTasks.Durable.SqlServer\McpTasks.Durable.SqlServer.csproj" />
@@ -18,6 +23,8 @@
     <!-- REF-026: optional protection of the key ring with Azure Key Vault. -->
     <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" />
     <PackageReference Include="Azure.Identity" />
+    <!-- REF-046: the optional busy marker (scale to zero) sends to a Storage queue. -->
+    <PackageReference Include="Azure.Storage.Queues" />
     <!-- REF-041: optional export of metrics and traces (OTLP, Azure Monitor), off unless configured. -->
     <!-- Versions are set here, not in Directory.Packages.props (repo-level file): only this sample uses them. -->
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" VersionOverride="1.22.0" />

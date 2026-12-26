@@ -18,7 +18,8 @@ The template package is not packable (`IsPackable=false`) and is not released in
 
 ## Must never break
 - Liveness probe without the database; grace ≥ drain window; one shared Data Protection key ring;
-  no scale to zero (§11.3 "must keep").
+  CPU stays allocated outside requests; scale to zero is allowed only while nothing runs, waits or
+  is queued (the sample's opt-in busy marker, REF-046 to REF-051; §11.3).
 - Compose offers PostgreSQL and SQL Server.
 - The sample server is the system-under-test for `tests/McpTasks.SystemTests`: keep its
   configuration surface stable or file a request to `system-tests`.

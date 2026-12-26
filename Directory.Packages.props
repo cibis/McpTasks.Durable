@@ -43,5 +43,7 @@
     <!-- Samples only: protect the Data Protection key ring with an Azure Key Vault key (managed identity). -->
     <PackageVersion Include="Azure.Extensions.AspNetCore.DataProtection.Keys" Version="1.6.5" />
     <PackageVersion Include="Azure.Identity" Version="1.21.0" />
+    <!-- Samples only: the busy marker of the scale-to-zero profile (a message in an Azure Storage queue). -->
+    <PackageVersion Include="Azure.Storage.Queues" Version="12.28.2" />
   </ItemGroup>
 </Project>

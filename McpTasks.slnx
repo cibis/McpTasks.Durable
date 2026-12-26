@@ -18,6 +18,7 @@
     <Project Path="tests/McpTasks.Durable.AzureServiceBus.Tests/McpTasks.Durable.AzureServiceBus.Tests.csproj" />
     <Project Path="tests/McpTasks.SystemTests/McpTasks.SystemTests.csproj" />
     <Project Path="tests/McpTasks.AuthenticatedSample.Tests/McpTasks.AuthenticatedSample.Tests.csproj" />
+    <Project Path="tests/McpTasks.Sample.Server.Tests/McpTasks.Sample.Server.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

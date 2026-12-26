@@ -54,9 +54,14 @@ function Get-ServiceBusName([string]$RunId) { return 'sb-mt-' + (Get-RunHashSuff
 # The deployed sample server's own namespace (never shared with the tests: the leader session is exclusive).
 function Get-AppServiceBusName([string]$RunId) { return 'sb-mt-' + (Get-RunHashSuffix $RunId 'servicebus-app') }
 
+# Storage account of the busy marker of the scale-to-zero profile (CLD-087): 'stmt' + 16 hex = 20 characters, lowercase
+# letters and digits only (3 to 24 allowed), unique per run and deterministic from the run ID.
+function Get-StorageAccountName([string]$RunId) { return 'stmt' + (Get-RunHashSuffix $RunId 'busy-storage') }
+
 function Get-RunNames([string]$RunId) {
     Assert-RunId $RunId
     return [pscustomobject]@{
+        StorageAccount = (Get-StorageAccountName $RunId)
         ResourceGroup = "rg-mcptasks-$RunId"
         SqlServer     = "sql-mcptasks-$RunId"
         Deployment    = "mcptasks-$RunId"
